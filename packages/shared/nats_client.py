@@ -93,7 +93,7 @@ class NatsBus:
             try:
                 await self._nc.drain()
             except Exception:
-                pass
+                logger.debug("NATS drain failed during close", exc_info=True)
             self._nc = None
             self._js = None
             self._connected = False
