@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { apiFetch, AuthUser, setToken } from '../api'
+import { apiFetch, AuthUser, formatError, setToken } from '../api'
 import { BrandMark } from './Icons'
+import { StatusBanner } from './UiStates'
 
 interface AuthGateProps {
   onAuthenticated: (user: AuthUser) => void
@@ -22,15 +23,17 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
       .catch(() => setBootstrapped(true))
   }, [])
 
+  const isBootstrap = bootstrapped !== null && !bootstrapped
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     setBusy(true)
     try {
-      const path = bootstrapped ? '/api/v1/auth/login' : '/api/v1/auth/bootstrap'
-      const body = bootstrapped
-        ? { username, password, totp_code: totpCode || undefined }
-        : { setup_code: setupCode, username, password }
+      const path = isBootstrap ? '/api/v1/auth/bootstrap' : '/api/v1/auth/login'
+      const body = isBootstrap
+        ? { setup_code: setupCode, username, password }
+        : { username, password, totp_code: totpCode || undefined }
       const res = await apiFetch<{ access_token: string; user: AuthUser }>(path, {
         method: 'POST',
         body: JSON.stringify(body)
@@ -38,7 +41,7 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
       setToken(res.access_token)
       onAuthenticated(res.user)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatError(err))
     } finally {
       setBusy(false)
     }
@@ -60,8 +63,8 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
           <BrandMark size={38} />
           <div>
-            <h1 style={{ fontSize: '18px', fontWeight: 700, margin: 0, color: 'var(--tx0)' }}>
-              {bootstrapped === false ? 'Bootstrap Agentic-Soc' : 'Agentic-Soc Console'}
+            <h1 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0, color: 'var(--tx0)' }}>
+              {isBootstrap ? 'Bootstrap Agentic-Soc' : 'Agentic-Soc Console'}
             </h1>
             <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--tx2)' }}>
               Human-on-the-loop AI SOC · Multi-Tenant · WIB
@@ -77,24 +80,13 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
         </div>
 
         {error && (
-          <div
-            role="alert"
-            style={{
-              marginBottom: '16px',
-              padding: '10px 12px',
-              borderRadius: 'var(--r-sm)',
-              border: '1px solid var(--poor-ln)',
-              background: 'var(--poor-bg)',
-              color: 'var(--poor)',
-              fontSize: '12.5px'
-            }}
-          >
-            Error: {error}
+          <div style={{ marginBottom: '16px' }}>
+            <StatusBanner tone="error" message={error} />
           </div>
         )}
 
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {bootstrapped === false && (
+          {isBootstrap && (
             <div>
               <label htmlFor="auth-setup-code" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--tx1)', marginBottom: '5px' }}>
                 Bootstrap Setup Code <span aria-hidden="true">*</span>
@@ -155,15 +147,15 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
               type={showPassword ? 'text' : 'password'}
               required
               minLength={8}
-              autoComplete={bootstrapped === false ? 'new-password' : 'current-password'}
-              enterKeyHint={bootstrapped ? 'done' : 'next'}
+              autoComplete={isBootstrap ? 'new-password' : 'current-password'}
+              enterKeyHint={isBootstrap ? 'next' : 'done'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="vg-input"
             />
           </div>
 
-          {bootstrapped !== false && (
+          {!isBootstrap && (
             <div>
               <label htmlFor="auth-totp" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--tx1)', marginBottom: '5px' }}>
                 Authenticator Code (optional if 2FA enabled)
@@ -188,7 +180,7 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
             className="vg-btn vg-btn-primary"
             style={{ minHeight: '40px', marginTop: '4px', fontSize: '13.5px' }}
           >
-            {busy ? 'Authenticating...' : bootstrapped === false ? 'Create Admin & Sign In' : 'Sign In'}
+            {busy ? 'Authenticating…' : isBootstrap ? 'Create Admin & Sign In' : 'Sign In'}
           </button>
         </form>
       </div>

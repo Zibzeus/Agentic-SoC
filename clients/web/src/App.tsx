@@ -110,8 +110,8 @@ export default function App() {
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', next)
     try {
       localStorage.setItem('color-scheme', next)
-    } catch {
-      // ignore storage failure
+    } catch (err) {
+      console.warn('Could not persist color-scheme:', err)
     }
   }
 
@@ -193,7 +193,7 @@ export default function App() {
               <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--tx0)', lineHeight: 1.15 }}>
                 Agentic-Soc
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '9.5px', fontWeight: 700, color: 'var(--tx3)', letterSpacing: '0.07em', textTransform: 'uppercase', marginTop: '2px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.6875rem', fontWeight: 600, color: 'var(--tx3)', letterSpacing: '0.04em', textTransform: 'uppercase', marginTop: '2px' }}>
                 <span className="vg-pulse-dot" /> AI SOC · WIB
               </div>
             </div>
@@ -235,7 +235,7 @@ export default function App() {
                     {badge !== null && (
                       <span
                         className={`vg-nav-badge vg-pill ${item.id === 'approvals' ? 'poor' : item.id === 'triage' ? 'fair' : 'ac'}`}
-                        style={{ padding: '0 6px', fontSize: '10px' }}
+                        style={{ padding: '0 6px', fontSize: '0.6875rem' }}
                       >
                         {badge}
                       </span>
@@ -247,10 +247,10 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '11px', color: 'var(--tx3)' }}>
+        <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>14/14</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>16/16</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>
@@ -283,7 +283,7 @@ export default function App() {
             <button type="button" className="vg-btn" onClick={() => setCmdOpen(true)} title="Command Palette">
               <Icon name="search" size={13} />
               <span className="hidden sm:inline">Quick Jump</span>
-              <kbd className="hidden sm:inline" style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', border: '1px solid var(--ln2)', color: 'var(--tx2)' }}>
+              <kbd className="hidden sm:inline" style={{ fontSize: '0.6875rem', padding: '1px 5px', borderRadius: '4px', border: '1px solid var(--ln2)', color: 'var(--tx2)' }}>
                 ⌘K
               </kbd>
             </button>
@@ -311,7 +311,7 @@ export default function App() {
 
             <div className="hidden md:flex" style={{ alignItems: 'center', gap: '6px', padding: '0 8px', borderLeft: '1px solid var(--ln1)', fontSize: '12px' }}>
               <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--ac)' }}>{user.username}</span>
-              <span className="vg-pill" style={{ fontSize: '10px' }}>{user.role}</span>
+              <span className="vg-pill" style={{ fontSize: '0.6875rem' }}>{user.role}</span>
             </div>
 
             <button type="button" className="vg-btn" onClick={signOut} aria-label="Sign out" title="Sign out">

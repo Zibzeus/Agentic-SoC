@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { apiFetch, IntegrationItem } from '../api'
+import { apiFetch, formatError, IntegrationItem } from '../api'
+import { StatusBanner } from './UiStates'
 
 interface CustomMcpBuilderProps {
   onCreated: (msg: string) => void
@@ -54,7 +55,7 @@ export default function CustomMcpBuilder({ onCreated }: CustomMcpBuilderProps) {
       setUrl('')
       setToken('')
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(false)
     }
@@ -71,7 +72,7 @@ export default function CustomMcpBuilder({ onCreated }: CustomMcpBuilderProps) {
       )
       onCreated(`Imported ${res.imported_count} MCP server(s): ${res.imported_ids.join(', ')} (review before enabling stdio).`)
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(false)
     }
@@ -102,11 +103,7 @@ export default function CustomMcpBuilder({ onCreated }: CustomMcpBuilderProps) {
         </div>
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12px' }}>
-          {error}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} />}
 
       {mode === 'import' ? (
         <form onSubmit={importJson} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

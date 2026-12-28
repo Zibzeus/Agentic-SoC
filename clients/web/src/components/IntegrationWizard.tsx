@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { apiFetch, IntegrationItem, IntegrationTestResult } from '../api'
+import { apiFetch, formatError, IntegrationItem, IntegrationTestResult } from '../api'
 import { fieldsWithProxy, IntegrationField, IntegrationMetadata } from '../config/integrationCatalog'
 import { Icon } from './Icons'
+import { StatusBanner } from './UiStates'
 
 interface IntegrationWizardProps {
   meta: IntegrationMetadata | null
@@ -62,7 +63,7 @@ export default function IntegrationWizard({ meta, existing, onClose, onSaved }: 
       const res = await apiFetch<IntegrationTestResult>(`/api/v1/integrations/${id}/test`, { method: 'POST' })
       setProbe(res)
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setTesting(false)
     }
@@ -87,7 +88,7 @@ export default function IntegrationWizard({ meta, existing, onClose, onSaved }: 
       await runProbe(saved.id)
       onSaved(`Saved integration '${saved.name}'.`)
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setSaving(false)
     }
@@ -95,7 +96,7 @@ export default function IntegrationWizard({ meta, existing, onClose, onSaved }: 
 
   const renderField = (f: IntegrationField) => {
     const val = config[f.name] ?? f.default ?? ''
-    const isSavedSecret = secretsSet[f.name] === true
+    const isSavedSecret = Boolean(secretsSet[f.name])
     const id = `wiz-${f.name}`
 
     if (f.type === 'boolean') {
@@ -222,11 +223,7 @@ export default function IntegrationWizard({ meta, existing, onClose, onSaved }: 
 
         {/* Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {error && (
-            <div role="alert" style={{ padding: '10px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12px' }}>
-              {error}
-            </div>
-          )}
+          {error && <StatusBanner tone="error" message={error} />}
 
           {step === 0 && (
             <>

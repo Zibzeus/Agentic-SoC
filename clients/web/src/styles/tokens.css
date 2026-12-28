@@ -1,5 +1,5 @@
 /* Agentic-Soc Console Design Tokens
-   Adopted from Vigil SOC (Apache-2.0) + RastroSOC (MIT) obsidian/light palette. */
+   Adopted from Vigil SOC (Apache-2.0), RastroSOC (MIT), and Apple HIG semantic surfaces. */
 
 @font-face {
   font-family: 'Plus Jakarta Sans';
@@ -21,49 +21,53 @@
   --font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Default dark obsidian palette (Vigil tokens) */
-  --bg0: #0f1012;
-  --bg1: #16181c;
-  --bg2: #1c1f24;
+  /* Calm obsidian dark surfaces (WCAG >= 4.5:1 on both --bg1 and --bg2) */
+  --bg0: #0c0d10;
+  --bg1: #14161a;
+  --bg2: #1b1e24;
   --bg3: #242830;
-  --bg4: #2d323c;
-  --ln0: #20232a;
-  --ln1: #2b2f38;
-  --ln2: #3d4350;
-  --tx0: #f4f6fa;
-  --tx1: #c5cbd6;
-  --tx2: #949dad;
-  --tx3: #768092;
-  --ac: #3aa8ff;
-  --ac-bg: rgba(58, 168, 255, 0.12);
-  --ac-ln: rgba(58, 168, 255, 0.42);
-  --ac-tx: #09101a;
-  --good: #00e676;
-  --good-bg: rgba(0, 230, 118, 0.1);
-  --good-ln: rgba(0, 230, 118, 0.38);
-  --fair: #ffb300;
-  --fair-bg: rgba(255, 179, 0, 0.11);
-  --fair-ln: rgba(255, 179, 0, 0.4);
-  --poor: #ff3b5c;
-  --poor-bg: rgba(255, 59, 92, 0.12);
-  --poor-ln: rgba(255, 59, 92, 0.45);
-  --sev-crit: #ff3b5c;
-  --sev-high: #ff8a3d;
-  --sev-med: #ffc53d;
-  --sev-low: #5aa9ff;
-  --sev-none: #768092;
-  --vio: #a78bfa;
-  --vio-bg: rgba(167, 139, 250, 0.13);
-  --vio-ln: rgba(167, 139, 250, 0.4);
-  --teal: #14b8a6;
-  --teal-bg: rgba(20, 184, 166, 0.12);
+  --bg4: #2e333e;
+  --ln0: #1f232b;
+  --ln1: #2b303b;
+  --ln2: #3e4554;
+  --tx0: #f5f7fa;
+  --tx1: #ccd2dc;
+  --tx2: #9ba5b7;
+  --tx3: #8a95a8;
+  --ac: #409cff;
+  --ac-fill: #0974df;
+  --ac-tx: #ffffff;
+  --ac-bg: rgba(64, 156, 255, 0.13);
+  --ac-ln: rgba(64, 156, 255, 0.42);
+  --good: #30d158;
+  --good-bg: rgba(48, 209, 88, 0.12);
+  --good-ln: rgba(48, 209, 88, 0.36);
+  --fair: #ffb340;
+  --fair-bg: rgba(255, 179, 64, 0.13);
+  --fair-ln: rgba(255, 179, 64, 0.4);
+  --poor: #ff5c6c;
+  --poor-fill: #d83b31;
+  --poor-bg: rgba(255, 92, 108, 0.13);
+  --poor-ln: rgba(255, 92, 108, 0.42);
+  --sev-crit: #ff5c6c;
+  --sev-high: #ff9230;
+  --sev-med: #ffd60a;
+  --sev-low: #64d2ff;
+  --sev-none: #8a95a8;
+  --vio: #b49bff;
+  --vio-bg: rgba(180, 155, 255, 0.13);
+  --vio-ln: rgba(180, 155, 255, 0.38);
+  --teal: #2dd4bf;
+  --teal-bg: rgba(45, 212, 191, 0.12);
+  --glass-bg: rgba(20, 22, 26, 0.8);
+  --glass-border: rgba(255, 255, 255, 0.08);
   --scrim: rgba(0, 0, 0, 0.65);
   --shadow: rgba(0, 0, 0, 0.55);
 
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
-  --sidebar-w: 232px;
+  --sidebar-w: 236px;
   --sidebar-rail-w: 64px;
   --topbar-h: 52px;
   --copilot-w: 390px;
@@ -79,41 +83,68 @@
 
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
-  --bg0: #f2f4f8;
+  --bg0: #f2f2f7;
   --bg1: #ffffff;
-  --bg2: #f7f8fb;
-  --bg3: #edf0f5;
-  --bg4: #e2e7f0;
-  --ln0: #e3e7ee;
-  --ln1: #d4dbe6;
-  --ln2: #b4bfd1;
+  --bg2: #f7f8fa;
+  --bg3: #eceef3;
+  --bg4: #dfe3ec;
+  --ln0: #e5e7ef;
+  --ln1: #d5dae5;
+  --ln2: #b8c1d4;
   --tx0: #0b0f19;
-  --tx1: #2f3c54;
-  --tx2: #546178;
-  --tx3: #6a768b;
-  --ac: #0a6fd6;
-  --ac-bg: rgba(10, 111, 214, 0.09);
-  --ac-ln: rgba(10, 111, 214, 0.38);
+  --tx1: #2c374b;
+  --tx2: #4c586e;
+  --tx3: #5b667a;
+  --ac: #0062ce;
+  --ac-fill: #0071ec;
   --ac-tx: #ffffff;
-  --good: #00794a;
-  --good-bg: rgba(0, 121, 74, 0.09);
-  --good-ln: rgba(0, 121, 74, 0.35);
-  --fair: #8f5e00;
-  --fair-bg: rgba(209, 148, 0, 0.12);
-  --fair-ln: rgba(143, 94, 0, 0.35);
-  --poor: #c8102e;
-  --poor-bg: rgba(200, 16, 46, 0.08);
-  --poor-ln: rgba(200, 16, 46, 0.35);
-  --sev-crit: #c8102e;
-  --sev-high: #c24e00;
-  --sev-med: #8f5e00;
-  --sev-low: #1f64c8;
-  --sev-none: #6a768b;
-  --vio: #6d3fd9;
-  --vio-bg: rgba(109, 63, 217, 0.09);
-  --vio-ln: rgba(109, 63, 217, 0.35);
-  --teal: #0d9488;
-  --teal-bg: rgba(13, 148, 136, 0.1);
+  --ac-bg: rgba(0, 98, 206, 0.09);
+  --ac-ln: rgba(0, 98, 206, 0.36);
+  --good: #007a3d;
+  --good-bg: rgba(0, 122, 61, 0.09);
+  --good-ln: rgba(0, 122, 61, 0.34);
+  --fair: #945200;
+  --fair-bg: rgba(209, 138, 0, 0.12);
+  --fair-ln: rgba(148, 82, 0, 0.35);
+  --poor: #c81e2b;
+  --poor-fill: #de332a;
+  --poor-bg: rgba(200, 30, 43, 0.08);
+  --poor-ln: rgba(200, 30, 43, 0.35);
+  --sev-crit: #c81e2b;
+  --sev-high: #b84a00;
+  --sev-med: #8a5a00;
+  --sev-low: #006d84;
+  --sev-none: #5b667a;
+  --vio: #6838d9;
+  --vio-bg: rgba(104, 56, 217, 0.09);
+  --vio-ln: rgba(104, 56, 217, 0.35);
+  --teal: #0b7a75;
+  --teal-bg: rgba(11, 122, 117, 0.1);
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-border: rgba(11, 15, 25, 0.08);
   --scrim: rgba(11, 15, 25, 0.38);
-  --shadow: rgba(11, 15, 25, 0.16);
+  --shadow: rgba(11, 15, 25, 0.14);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --tx2: #b8c2d2;
+    --tx3: #a2aebf;
+    --ln1: #485060;
+    --ln2: #636e82;
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="light"]) {
+    --tx2: #323e54;
+    --tx3: #414d63;
+    --ln1: #9ea8bd;
+    --ln2: #758199;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root:has(> head > meta[name="color-scheme"][content="light"]) {
+    --glass-bg: var(--bg1);
+  }
 }

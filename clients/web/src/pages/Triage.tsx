@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { apiFetch, DeviceTriageRow, Finding } from '../api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { apiFetch, DeviceTriageRow, Finding, formatError } from '../api'
+import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 const KILL_CHAIN_STAGES = [
   { key: 'recon', label: 'Recon' },
@@ -16,8 +17,7 @@ const BUCKETS = ['all', 'recommended', 'needs_look', 'investigating', 'watching'
 function sevPill(sev: string): string {
   const s = sev.toLowerCase()
   if (s.startsWith('crit')) return 'poor'
-  if (s.startsWith('high')) return 'fair'
-  if (s.startsWith('med')) return 'ac'
+  if (s.startsWith('high') || s.startsWith('med')) return 'fair'
   return ''
 }
 
@@ -26,21 +26,28 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
   const [bucket, setBucket] = useState<(typeof BUCKETS)[number]>('all')
   const [devices, setDevices] = useState<DeviceTriageRow[]>([])
   const [queue, setQueue] = useState<Finding[]>([])
+  const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
-  const reload = () => {
-    apiFetch<DeviceTriageRow[]>('/api/v1/triage/devices')
-      .then(setDevices)
-      .catch((e) => setError(String(e)))
-    apiFetch<Finding[]>('/api/v1/triage/queue')
-      .then(setQueue)
-      .catch((e) => setError(String(e)))
-  }
+  const reload = useCallback(() => {
+    setLoading(true)
+    setError('')
+    Promise.all([
+      apiFetch<DeviceTriageRow[]>('/api/v1/triage/devices'),
+      apiFetch<Finding[]>('/api/v1/triage/queue')
+    ])
+      .then(([d, q]) => {
+        setDevices(d)
+        setQueue(q)
+      })
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
+  }, [])
 
   useEffect(() => {
     reload()
-  }, [])
+  }, [reload])
 
   const visibleDevices = useMemo(() => {
     if (bucket === 'all') return devices
@@ -60,8 +67,8 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
       setMessage(note)
       onNotify?.(note)
       reload()
-    } catch (e) {
-      setError(String(e))
+    } catch (err) {
+      setError(formatError(err))
     }
   }
 
@@ -69,10 +76,8 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-            Human-First Triage
-          </h1>
-          <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          <h1 className="vg-page-title">Human-First Triage</h1>
+          <p className="vg-page-sub">
             Grouped by device with 7-stage Kill Chain progression. Investigations open only on human escalation.
           </p>
         </div>
@@ -99,18 +104,12 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
         </div>
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
-      )}
-      {message && (
-        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
-          {message}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} onRetry={reload} />}
+      {message && <StatusBanner tone="success" message={message} />}
 
-      {mode === 'devices' ? (
+      {loading && devices.length === 0 && queue.length === 0 ? (
+        <LoadingSkeleton label="Loading triage queue…" cards={2} rows={3} />
+      ) : mode === 'devices' ? (
         <>
           <div role="group" aria-label="Filter devices by bucket" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {BUCKETS.map((b) => {
@@ -133,40 +132,48 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {visibleDevices.length === 0 ? (
-              <div className="vg-card" style={{ padding: '32px', textAlign: 'center', color: 'var(--tx3)' }}>
-                No devices in this triage bucket.
-              </div>
+              <EmptyState
+                title="No devices in this bucket"
+                description={bucket === 'all' ? 'Seed Mock SIEM Fleet or connect a source to ingest findings.' : `No endpoints currently sit in "${bucket.replace(/_/g, ' ')}".`}
+                actionLabel={bucket !== 'all' ? 'Show All Buckets' : undefined}
+                onAction={bucket !== 'all' ? () => setBucket('all') : undefined}
+              />
             ) : (
               visibleDevices.map((d) => (
                 <article key={d.entity_key} className="vg-card" style={{ padding: '16px 18px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                      <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
+                      <h2 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
                         {d.entity_host}
                       </h2>
-                      <span style={{ fontSize: '12px', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
                         {d.entity_ip || 'Not recorded'}
                       </span>
                       <span className={`vg-pill ${sevPill(d.max_severity)}`}>{d.max_severity}</span>
-                      <span className="vg-pill ac">{d.bucket.replace(/_/g, ' ')}</span>
+                      <span className="vg-pill">{d.bucket.replace(/_/g, ' ')}</span>
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--tx2)', fontFamily: 'var(--font-mono)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--tx2)', fontFamily: 'var(--font-mono)' }}>
                       Risk <strong style={{ color: d.max_risk_score >= 80 ? 'var(--poor)' : 'var(--fair)' }}>{d.max_risk_score}</strong> · {d.finding_count} alerts · {d.latest_finding_wib}
                     </div>
                   </div>
 
-                  <p style={{ margin: '10px 0 8px', fontSize: '13px', color: 'var(--tx1)' }}>
+                  <p style={{ margin: '10px 0 10px', fontSize: '0.8125rem', color: 'var(--tx1)' }}>
                     <span style={{ color: 'var(--tx3)', fontWeight: 600 }}>What is new: </span>
                     {d.what_is_new}
                   </p>
 
-                  {/* 7-Stage Segmented Kill Chain Bar (RastroSOC) */}
                   <div className="kc-bar" aria-label={`Kill chain progress for ${d.entity_host}`}>
                     {KILL_CHAIN_STAGES.map((st, idx) => {
                       const active = d.kill_chain_stages.includes(st.key)
                       const isCrit = active && idx >= 4
+                      const glyph = isCrit ? '▲ ' : active ? '● ' : ''
                       return (
-                        <div key={st.key} className={`kc-seg${isCrit ? ' crit' : active ? ' active' : ''}`}>
+                        <div
+                          key={st.key}
+                          className={`kc-seg${isCrit ? ' crit' : active ? ' active' : ''}`}
+                          title={`${st.label}: ${active ? 'observed' : 'not observed'}`}
+                        >
+                          <span aria-hidden="true">{glyph}</span>
                           {st.label}
                         </div>
                       )
@@ -176,7 +183,7 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
                   {d.mitre_techniques.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '10px' }}>
                       {d.mitre_techniques.map((t) => (
-                        <span key={t} className="vg-pill vio" style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
+                        <span key={t} className="vg-pill vio" style={{ fontFamily: 'var(--font-mono)' }}>
                           {t}
                         </span>
                       ))}
@@ -202,6 +209,11 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
             )}
           </div>
         </>
+      ) : queue.length === 0 ? (
+        <EmptyState
+          title="Findings queue is empty"
+          description="No findings have been ingested for this tenant yet."
+        />
       ) : (
         <div tabIndex={0} role="region" aria-labelledby="triage-queue-caption" className="table-wrapper">
           <table className="soc-table">
@@ -224,13 +236,13 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
                     <span className={`vg-pill ${sevPill(f.severity)}`}>{f.severity}</span>
                   </td>
                   <td data-label="Risk" className="font-mono">{f.risk_score}</td>
-                  <td data-label="Entity" className="font-mono" style={{ fontSize: '12px' }}>
+                  <td data-label="Entity" className="font-mono" style={{ fontSize: '0.75rem' }}>
                     {f.entity_host || f.entity_ip || 'Not recorded'}
                   </td>
                   <td data-label="Kill Chain">
-                    <span className="vg-pill vio" style={{ fontSize: '10.5px' }}>{f.kill_chain_stage}</span>
+                    <span className="vg-pill vio">{f.kill_chain_stage}</span>
                   </td>
-                  <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '11.5px', color: 'var(--tx2)' }}>
+                  <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
                     {f.created_at_wib}
                   </td>
                 </tr>

@@ -151,8 +151,17 @@ export default function FlowDiagram({ sources, outcomes, onConnectClick }: FlowD
             <g
               key={s.id}
               transform={`translate(12, ${sy - 23})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`Connect or inspect ${s.label}`}
               style={{ cursor: 'pointer' }}
               onClick={onConnectClick}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onConnectClick()
+                }
+              }}
             >
               <rect width="198" height="46" rx="10" fill="var(--bg2)" stroke={s.healthy ? 'var(--ln2)' : 'var(--ln1)'} />
               <circle cx="198" cy="23" r="4" fill={s.healthy ? 'var(--good)' : 'var(--tx3)'} />
@@ -164,7 +173,7 @@ export default function FlowDiagram({ sources, outcomes, onConnectClick }: FlowD
               <text x="36" y="20" fill="var(--tx0)" fontSize="11.5" fontWeight="600" fontFamily="var(--font-ui)">
                 {s.label.slice(0, 21)}
               </text>
-              <text x="36" y="34" fill="var(--tx2)" fontSize="10" fontFamily="var(--font-mono)">
+              <text x="36" y="34" fill="var(--tx2)" fontSize="11" fontFamily="var(--font-mono)">
                 {isEmpty ? 'Click to connect' : `${s.kind} · ${s.count} ingested`}
               </text>
             </g>
@@ -178,15 +187,24 @@ export default function FlowDiagram({ sources, outcomes, onConnectClick }: FlowD
             <g
               key={o.key}
               transform={`translate(${OUT_X}, ${oy - 23})`}
+              role="button"
+              tabIndex={0}
+              aria-label={`${o.label}: ${o.count}`}
               style={{ cursor: 'pointer' }}
               onClick={o.onClick}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  o.onClick()
+                }
+              }}
             >
               <rect width="200" height="46" rx="10" fill="var(--bg2)" stroke={o.count > 0 ? o.color : 'var(--ln1)'} strokeOpacity={o.count > 0 ? 0.55 : 1} />
               <circle cx="0" cy="23" r="4" fill={o.count > 0 ? o.color : 'var(--tx3)'} />
               <text x="14" y="20" fill="var(--tx0)" fontSize="11.5" fontWeight="600" fontFamily="var(--font-ui)">
                 {o.label}
               </text>
-              <text x="14" y="34" fill="var(--tx2)" fontSize="10" fontFamily="var(--font-mono)">
+              <text x="14" y="34" fill="var(--tx2)" fontSize="11" fontFamily="var(--font-mono)">
                 {o.sub}
               </text>
               <text x="186" y="28" textAnchor="end" fill={o.count > 0 ? o.color : 'var(--tx3)'} fontSize="17" fontWeight="700" fontFamily="var(--font-mono)">
