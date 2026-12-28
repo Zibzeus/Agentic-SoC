@@ -1,0 +1,52 @@
+{
+  "$schema": "https://modelcontextprotocol.io/schemas/mcp-config.json",
+  "_comment": "Agentic-Soc outbound MCP Hub catalog. Templates marked enabled=false are opt-in.",
+  "mcpServers": {
+    "rastrosoc": {
+      "enabled": true,
+      "kind": "vendor_slice",
+      "description": "First-class read-only lookup & proposal adapter for RastroSOC (/home/aiadmin/SIEM /rastro-api/*).",
+      "baseUrlEnv": "RASTROSOC_BASE_URL",
+      "tokenEnv": "RASTROSOC_API_TOKEN",
+      "tools": [
+        "rastrosoc_search_alerts",
+        "rastrosoc_get_advisories",
+        "rastrosoc_get_edr_agents"
+      ]
+    },
+    "threat-intel-local": {
+      "enabled": true,
+      "kind": "vendor_slice",
+      "description": "Local IOC and CISA KEV watchlist lookup slice.",
+      "tools": [
+        "ti_lookup_ioc"
+      ]
+    },
+    "wazuh-mcp": {
+      "enabled": false,
+      "kind": "upstream_mcp",
+      "description": "Optional upstream Wazuh MCP server (MIT).",
+      "command": "npx",
+      "args": ["-y", "@wazuh/mcp-server"]
+    },
+    "security-detections-mcp": {
+      "enabled": false,
+      "kind": "upstream_mcp",
+      "description": "Optional community Sigma/ESCU/Elastic detection rule index.",
+      "command": "npx",
+      "args": ["-y", "security-detections-mcp"]
+    },
+    "elastic-mcp": {
+      "enabled": false,
+      "kind": "upstream_mcp",
+      "description": "Optional Elastic SIEM MCP endpoint.",
+      "url": ""
+    },
+    "virustotal-mcp": {
+      "enabled": false,
+      "kind": "upstream_mcp",
+      "description": "Optional VirusTotal enrichment MCP server.",
+      "url": ""
+    }
+  }
+}

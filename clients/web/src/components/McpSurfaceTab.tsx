@@ -1,0 +1,100 @@
+import { useEffect, useState } from 'react'
+import { apiFetch, McpSurfaceInfo } from '../api'
+
+export default function McpSurfaceTab() {
+  const [info, setInfo] = useState<McpSurfaceInfo | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    apiFetch<McpSurfaceInfo>('/api/v1/mcp/surface').then(setInfo).catch(() => {})
+  }, [])
+
+  if (!info) {
+    return <div className="vg-card" style={{ padding: '24px', color: 'var(--tx2)' }}>Loading MCP server surface…</div>
+  }
+
+  const snippet = JSON.stringify(
+    {
+      mcpServers: {
+        'agentic-soc': {
+          url: info.endpoint,
+          headers: { Authorization: 'Bearer <YOUR_AGENTIC_SOC_JWT>' }
+        }
+      }
+    },
+    null,
+    2
+  )
+
+  const copy = () => {
+    navigator.clipboard?.writeText(snippet).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1800)
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <section className="vg-card" style={{ padding: '18px 20px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+          <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--tx0)' }}>Agentic-Soc Inbound MCP Server</h2>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <span className="vg-pill good">ACTIVE</span>
+            <span className="vg-pill ac">JSON-RPC 2.0</span>
+            <span className="vg-pill teal">RBAC + RLS Enforced</span>
+          </div>
+        </div>
+        <p style={{ margin: '6px 0 12px', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          Connect Claude Code, Cursor, or Antigravity directly to your SOC findings, cases, 4-Eyes approvals, verdict memory, and SHA-256 ledger verification.
+        </p>
+
+        <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px 12px', fontSize: '12.5px', margin: '0 0 14px' }}>
+          <dt style={{ color: 'var(--tx3)' }}>Endpoint</dt>
+          <dd style={{ margin: 0 }}><code style={{ color: 'var(--ac)' }}>{info.endpoint}</code></dd>
+          <dt style={{ color: 'var(--tx3)' }}>Auth Model</dt>
+          <dd style={{ margin: 0, color: 'var(--tx1)' }}>{info.auth}</dd>
+          <dt style={{ color: 'var(--tx3)' }}>Mutating Tools</dt>
+          <dd style={{ margin: 0, color: 'var(--fair)' }}>{info.mutating_tools.join(', ')} (blocked for readonly)</dd>
+        </dl>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--tx2)' }}>Client config snippet (Claude / Cursor / Antigravity)</span>
+          <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} onClick={copy}>
+            {copied ? 'Copied!' : 'Copy JSON'}
+          </button>
+        </div>
+        <pre style={{ margin: 0, padding: '12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--ln1)', background: 'var(--bg0)', color: 'var(--tx0)', fontSize: '11.5px', overflowX: 'auto' }}>
+          {snippet}
+        </pre>
+      </section>
+
+      <div tabIndex={0} role="region" aria-labelledby="frozen-tools-caption" className="table-wrapper">
+        <table className="soc-table">
+          <caption id="frozen-tools-caption">Frozen /mcp tools ({info.tools.length}) — contract pinned in tools/mcp/frozen_tools.snapshot.json</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tool</th>
+              <th scope="col">Access</th>
+              <th scope="col">Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {info.tools.map((t) => {
+              const mutating = info.mutating_tools.includes(t.name)
+              return (
+                <tr key={t.name}>
+                  <th scope="row" className="font-mono" style={{ fontSize: '12px', color: 'var(--ac)' }}>{t.name}</th>
+                  <td data-label="Access">
+                    <span className={`vg-pill ${mutating ? 'fair' : 'good'}`} style={{ fontSize: '10px' }}>
+                      {mutating ? 'Write / Propose' : 'Read-only'}
+                    </span>
+                  </td>
+                  <td data-label="Description" style={{ fontSize: '12.5px', color: 'var(--tx1)' }}>{t.description}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}

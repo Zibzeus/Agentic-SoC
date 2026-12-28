@@ -1,0 +1,292 @@
+"""SQLAlchemy 2.0 async ORM models mirroring infra/database/migrations/0001_init.sql."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from packages.shared.time_utils import utc_now
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class UserModel(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    username: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(40), default="tier1_analyst")
+    totp_secret: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SourceModel(Base):
+    __tablename__ = "sources"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(40))
+    config_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    autonomy_tier: Mapped[str] = mapped_column(String(40), default="enrich_triage")
+    health_state: Mapped[str] = mapped_column(String(40), default="no_attempt_yet")
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    dropped_total: Mapped[int] = mapped_column(Integer, default=0)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_data_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class CaseModel(Base):
+    __tablename__ = "cases"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(40), default="planned", index=True)
+    severity: Mapped[str] = mapped_column(String(20), default="medium")
+    verdict: Mapped[str] = mapped_column(String(60), default="inconclusive")
+    confidence_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    epistemic_brief_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    assigned_to: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class FindingModel(Base):
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    source_id: Mapped[str] = mapped_column(String(64), ForeignKey("sources.id", ondelete="CASCADE"))
+    external_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    title: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(String(20), default="medium")
+    entity_host: Mapped[str] = mapped_column(String(200), default="", index=True)
+    entity_ip: Mapped[str] = mapped_column(String(80), default="", index=True)
+    entity_user: Mapped[str] = mapped_column(String(160), default="")
+    kill_chain_stage: Mapped[str] = mapped_column(String(40), default="execution")
+    mitre_techniques_json: Mapped[list] = mapped_column(JSON, default=list)
+    iocs_json: Mapped[list] = mapped_column(JSON, default=list)
+    risk_score: Mapped[int] = mapped_column(Integer, default=0)
+    triage_bucket: Mapped[str] = mapped_column(String(40), default="needs_look")
+    case_id: Mapped[str | None] = mapped_column(String(64), ForeignKey("cases.id", ondelete="SET NULL"), nullable=True)
+    raw_payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class DeviceTriageStateModel(Base):
+    __tablename__ = "device_triage_states"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default="default-soc")
+    entity_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    bucket: Mapped[str] = mapped_column(String(40), default="needs_look")
+    snooze_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkflowRunModel(Base):
+    __tablename__ = "workflow_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    workflow_name: Mapped[str] = mapped_column(String(120))
+    run_kind: Mapped[str] = mapped_column(String(40))
+    target_type: Mapped[str] = mapped_column(String(40), default="finding")
+    target_id: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(40), default="queued")
+    autonomy_tier: Mapped[str] = mapped_column(String(40), default="enrich_triage")
+    demoted_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApprovalModel(Base):
+    __tablename__ = "approvals"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    case_id: Mapped[str | None] = mapped_column(String(64), ForeignKey("cases.id", ondelete="SET NULL"), nullable=True)
+    run_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    action_type: Mapped[str] = mapped_column(String(120))
+    target_connector: Mapped[str] = mapped_column(String(80), default="rastrosoc")
+    parameters_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    destructive: Mapped[bool] = mapped_column(Boolean, default=False)
+    required_approvals: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
+    requested_by: Mapped[str] = mapped_column(String(120))
+    approvers_json: Mapped[list] = mapped_column(JSON, default=list)
+    rejected_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    execution_result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class DecisionLedgerModel(Base):
+    __tablename__ = "decision_ledger"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(64), unique=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(80))
+    actor: Mapped[str] = mapped_column(String(120))
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    entry_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class VerdictMemoryModel(Base):
+    __tablename__ = "verdict_memory"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    case_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entity_key: Mapped[str] = mapped_column(String(255), index=True)
+    mitre_techniques_json: Mapped[list] = mapped_column(JSON, default=list)
+    verdict: Mapped[str] = mapped_column(String(60))
+    confidence_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text)
+    embedding_json: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class IOCModel(Base):
+    __tablename__ = "iocs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    ioc_type: Mapped[str] = mapped_column(String(20))
+    value: Mapped[str] = mapped_column(String(500), index=True)
+    source: Mapped[str] = mapped_column(String(100), default="manual")
+    severity: Mapped[str] = mapped_column(String(20), default="high")
+    cve_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class TIResweepMatchModel(Base):
+    __tablename__ = "ti_resweep_matches"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "ioc_id", "finding_id", "matched_field", name="uq_resweep_match"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    ioc_id: Mapped[str] = mapped_column(String(64), ForeignKey("iocs.id", ondelete="CASCADE"))
+    finding_id: Mapped[str] = mapped_column(String(64), ForeignKey("findings.id", ondelete="CASCADE"))
+    case_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    matched_field: Mapped[str] = mapped_column(String(80))
+    matched_value: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class DeepHuntModel(Base):
+    __tablename__ = "deep_hunts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    case_id: Mapped[str | None] = mapped_column(String(64), ForeignKey("cases.id", ondelete="SET NULL"), nullable=True)
+    hypothesis: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(40), default="completed")
+    stop_reason: Mapped[str] = mapped_column(String(60), default="max_rounds_reached")
+    rounds_completed: Mapped[int] = mapped_column(Integer, default=0)
+    max_rounds: Mapped[int] = mapped_column(Integer, default=3)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0)
+    max_tokens: Mapped[int] = mapped_column(Integer, default=4000)
+    spent_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    budget_usd: Mapped[float] = mapped_column(Float, default=1.0)
+    what_this_checks_json: Mapped[list] = mapped_column(JSON, default=list)
+    what_it_cannot_see_json: Mapped[list] = mapped_column(JSON, default=list)
+    rounds_json: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[str] = mapped_column(String(120), default="analyst")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class LLMUsageLedgerModel(Base):
+    __tablename__ = "llm_usage_ledger"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    hunt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str] = mapped_column(String(120))
+    mode: Mapped[str] = mapped_column(String(40), default="bifrost")
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EvalRunModel(Base):
+    __tablename__ = "eval_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    scenario_id: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(40), default="completed")
+    passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    model: Mapped[str] = mapped_column(String(120), default="ollama/qwen2.5:7b")
+    assertions_json: Mapped[list] = mapped_column(JSON, default=list)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(120), default="analyst")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class IntegrationModel(Base):
+    __tablename__ = "integrations"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default="default-soc")
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    base_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(100), default="Custom")
+    transport: Mapped[str] = mapped_column(String(32), default="vendor_slice")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    config_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    secrets_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    health_state: Mapped[str] = mapped_column(String(40), default="no_attempt_yet")
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AIProviderConfigModel(Base):
+    __tablename__ = "ai_provider_configs"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default="default-soc")
+    default_model: Mapped[str] = mapped_column(String(160), default="ollama/qwen2.5:7b")
+    tier_models_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    providers_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

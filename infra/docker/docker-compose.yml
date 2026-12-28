@@ -1,0 +1,175 @@
+name: agentic-soc
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agentic_soc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentic_soc_dev_only}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-agentic_app_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-agentic_soc}
+    ports:
+      - "127.0.0.1:5439:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../database/migrations/0001_init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ../database/migrations/0002_rls_and_phase2.sql:/docker-entrypoint-initdb.d/02_rls_and_phase2.sql:ro
+      - ../database/migrations/0003_integrations_and_ai.sql:/docker-entrypoint-initdb.d/02b_integrations_and_ai.sql:ro
+      - ../database/init/03_app_role.sh:/docker-entrypoint-initdb.d/03_app_role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentic_soc} -d ${POSTGRES_DB:-agentic_soc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  nats:
+    image: nats:2.10-alpine
+    restart: unless-stopped
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "127.0.0.1:4229:4222"
+      - "127.0.0.1:8229:8222"
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bifrost:
+    image: maximhq/bifrost:v2.2.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7108:8080"
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-change-me-bifrost-password}
+      BIFROST_PRICING_URL: file:///etc/bifrost/sheets/pricing.json
+      BIFROST_PARAMS_URL: file:///etc/bifrost/sheets/params.json
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - bifrost_data:/app/data
+      - ./bifrost/config.json:/app/data/config.json:ro
+      - ./bifrost/pricing.json:/etc/bifrost/sheets/pricing.json:ro
+      - ./bifrost/params.json:/etc/bifrost/sheets/params.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mcp-runner:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.python
+    command: ["uvicorn", "services.mcp_runner.main:app", "--host", "0.0.0.0", "--port", "7102"]
+    restart: unless-stopped
+    environment:
+      ENV: ${ENV:-production}
+      AGENTIC_API_URL: http://api:7101
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner}
+      RASTROSOC_BASE_URL: ${RASTROSOC_BASE_URL:-}
+      RASTROSOC_API_TOKEN: ${RASTROSOC_API_TOKEN:-}
+    ports:
+      - "127.0.0.1:7102:7102"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:7102/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.python
+    command: ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "7101"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    environment:
+      ENV: ${ENV:-production}
+      DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:-default-soc}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-use-openssl-rand-base64-48}
+      BOOTSTRAP_SETUP_CODE: ${BOOTSTRAP_SETUP_CODE:-}
+      DEV_MODE: ${DEV_MODE:-false}
+      POSTGRES_USER: ${POSTGRES_USER:-agentic_soc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentic_soc_dev_only}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-agentic_app_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-agentic_soc}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://agentic_app:agentic_app_dev_only@postgres:5432/agentic_soc}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
+      BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
+      RASTROSOC_BASE_URL: ${RASTROSOC_BASE_URL:-}
+      RASTROSOC_API_TOKEN: ${RASTROSOC_API_TOKEN:-}
+    ports:
+      - "127.0.0.1:7101:7101"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:7101/healthz', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  agent-runtime:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.python
+    command: ["python", "-m", "services.agent_runtime.worker"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      bifrost:
+        condition: service_healthy
+      mcp-runner:
+        condition: service_healthy
+    environment:
+      ENV: ${ENV:-production}
+      AGENTIC_API_URL: http://api:7101
+      AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
+      BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
+      MCP_RUNNER_URL: http://mcp-runner:7102
+      HEARTBEAT_FILE: /tmp/agent_runtime.heartbeat
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os,time; p='/tmp/agent_runtime.heartbeat'; assert os.path.exists(p) and (time.time()-os.path.getmtime(p))<30 and open(p).read().strip()=='ok'\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:7100:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  pgdata:
+  natsdata:
+  bifrost_data:

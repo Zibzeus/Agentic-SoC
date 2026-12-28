@@ -1,0 +1,278 @@
+const API_BASE = import.meta.env.VITE_API_BASE ?? ''
+
+export function getToken(): string | null {
+  return localStorage.getItem('agentic_soc_token')
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem('agentic_soc_token', token)
+  else localStorage.removeItem('agentic_soc_token')
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init.headers as Record<string, string>) || {})
+  }
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`${res.status}: ${text}`)
+  }
+  return res.json() as Promise<T>
+}
+
+export interface AuthUser {
+  user_id?: string
+  id?: string
+  username: string
+  role: string
+  tenant_id: string
+}
+
+export interface SourceHealth {
+  id: string
+  name: string
+  kind: string
+  enabled: boolean
+  autonomy_tier: string
+  health_state: string
+  consecutive_failures: number
+  last_attempt_wib: string
+  last_data_wib: string
+  last_error: string
+}
+
+export interface InstallReadiness {
+  ready: boolean
+  checks: Record<string, { ok: boolean; detail: string }>
+  summary: string
+}
+
+export interface Finding {
+  id: string
+  source_id: string
+  title: string
+  description: string
+  severity: string
+  entity_host: string
+  entity_ip: string
+  entity_user: string
+  kill_chain_stage: string
+  mitre_techniques: string[]
+  iocs: string[]
+  risk_score: number
+  triage_bucket: string
+  case_id: string | null
+  created_at_wib: string
+}
+
+export interface DeviceTriageRow {
+  entity_key: string
+  entity_host: string
+  entity_ip: string
+  bucket: string
+  finding_count: number
+  max_risk_score: number
+  max_severity: string
+  kill_chain_stages: string[]
+  kill_chain_progress_pct: number
+  mitre_techniques: string[]
+  what_is_new: string
+  snooze_until_wib: string
+  latest_finding_wib: string
+}
+
+export interface CaseItem {
+  id: string
+  title: string
+  status: string
+  severity: string
+  verdict: string
+  confidence_pct: number | null
+  finding_count: number
+  created_at_wib: string
+  updated_at_wib: string
+  epistemic_brief: {
+    verdict: string
+    confidence_pct: number | null
+    summary: string
+    hypotheses: Array<{
+      statement: string
+      falsification_criteria: string
+      status: string
+    }>
+    claims: Array<{ claim: string; status: string; evidence_ref: string }>
+    would_settle_it: string[]
+    what_it_cannot_see: string[]
+    measured_telemetry: Record<string, string | number>
+    next_steps: string[]
+  }
+}
+
+export interface LedgerEntry {
+  seq: number
+  id: string
+  event_type: string
+  actor: string
+  payload: Record<string, unknown>
+  entry_hash: string
+  created_at_wib: string
+}
+
+export interface ApprovalItem {
+  id: string
+  case_id: string | null
+  action_type: string
+  target_connector: string
+  destructive: boolean
+  required_approvals: number
+  status: string
+  requested_by: string
+  approvers: string[]
+  reason: string
+  created_at_wib: string
+  executed_at_wib: string
+}
+
+export interface LedgerVerification {
+  valid: boolean
+  checked_entries: number
+  broken_seq: number | null
+  message: string
+}
+
+export interface VerdictMatch {
+  id: string
+  entity_key: string
+  mitre_techniques: string[]
+  verdict: string
+  confidence_pct: number | null
+  summary: string
+  similarity: number
+  created_at_wib: string
+}
+
+export interface IOCItem {
+  id: string
+  ioc_type: string
+  value: string
+  source: string
+  severity: string
+  cve_id: string | null
+  description: string
+  created_at_wib: string
+}
+
+export interface ResweepMatch {
+  id: string
+  ioc_value: string
+  finding_id: string
+  case_id: string | null
+  matched_field: string
+  matched_value: string
+  created_at_wib: string
+}
+
+export interface DeepHuntItem {
+  id: string
+  case_id: string | null
+  hypothesis: string
+  model: string
+  status: string
+  stop_reason: string
+  rounds_completed: number
+  max_rounds: number
+  tokens_used: number
+  max_tokens: number
+  spent_usd: number
+  budget_usd: number
+  what_this_checks: string[]
+  what_it_cannot_see: string[]
+  rounds: Array<{
+    round: number
+    query: string
+    matched_findings: number
+    matched_iocs: number
+    recalled_verdicts: number
+    tokens_used: number
+    estimated_usd: number
+    synthesis: string
+  }>
+  created_by: string
+  created_at_wib: string
+}
+
+export interface FinOpsSummary {
+  total_calls: number
+  total_tokens: number
+  total_spent_usd: number | string
+  by_model: Record<string, { calls: number; tokens: number; spent_usd: number }>
+  zero_cost_share_pct: number | string
+}
+
+export interface EvalScenario {
+  id: string
+  name: string
+  description: string
+  airgapped_compatible: boolean
+}
+
+export interface EvalRunItem {
+  id: string
+  scenario_id: string
+  status: string
+  passed: boolean
+  model: string
+  assertions: Array<{ name: string; passed: boolean; detail: string }>
+  summary: string
+  created_by: string
+  created_at_wib: string
+}
+
+export interface IntegrationItem {
+  id: string
+  tenant_id: string
+  base_id: string | null
+  name: string
+  category: string
+  transport: 'vendor_slice' | 'http' | 'stdio' | 'webhook'
+  enabled: boolean
+  config: Record<string, unknown>
+  secrets_set: Record<string, boolean>
+  health_state: string
+  last_test_wib: string
+  last_error: string
+  updated_at_wib: string
+}
+
+export interface IntegrationTestResult {
+  id: string
+  success: boolean
+  health_state: string
+  message: string
+  latency_ms: number | null
+  tested_at_wib: string
+}
+
+export interface McpSurfaceInfo {
+  enabled: boolean
+  endpoint: string
+  path: string
+  protocol: string
+  auth: string
+  mutating_tools: string[]
+  readonly_blocked: boolean
+  tools: Array<{ name: string; description: string }>
+}
+
+export interface AIProviderConfig {
+  tenant_id: string
+  default_model: string
+  tier_models: Record<string, string>
+  providers: Record<string, { enabled: boolean; base_url: string; api_key_set: boolean }>
+  updated_by: string
+  updated_at_wib: string
+}

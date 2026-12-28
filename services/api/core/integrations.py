@@ -1,0 +1,483 @@
+"""Integrations Hub, secret redaction, mcpServers JSON import, SSRF-safe testing, and AI provider config."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.shared.schemas import (
+    AIProviderConfigRead,
+    AIProviderSaveRequest,
+    IntegrationRead,
+    IntegrationSaveRequest,
+    IntegrationTestResult,
+    SourceConfigCreate,
+    SourceHealthState,
+    SourceKind,
+)
+from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
+from services.api.core.federation import create_or_update_source
+from services.api.core.governance import append_ledger_entry
+from services.api.db.models import AIProviderConfigModel, IntegrationModel
+from services.mcp_runner.main import _assert_egress_allowed
+
+SECRET_FIELD_HINTS = (
+    "token",
+    "password",
+    "secret",
+    "api_key",
+    "apikey",
+    "authorization",
+    "private_key",
+    "credentials",
+    "client_secret",
+)
+VALID_INTEGRATION_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
+SNAPSHOT_PATH = Path(__file__).resolve().parents[3] / "tools" / "mcp" / "frozen_tools.snapshot.json"
+
+
+def is_secret_field(field_name: str) -> bool:
+    low = field_name.lower()
+    return any(hint in low for hint in SECRET_FIELD_HINTS)
+
+
+def _split_config_and_secrets(
+    incoming: dict[str, Any],
+    existing_secrets: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    public_cfg: dict[str, Any] = {}
+    secrets = dict(existing_secrets or {})
+    for key, val in incoming.items():
+        if is_secret_field(key):
+            # Blank password field keeps the already stored secret (Vigil 1:1 UX).
+            if val is not None and str(val).strip() != "":
+                secrets[key] = str(val)
+        else:
+            public_cfg[key] = val
+    return public_cfg, secrets
+
+
+def _to_read(row: IntegrationModel) -> IntegrationRead:
+    secrets_map = {k: bool(v) for k, v in (row.secrets_json or {}).items()}
+    return IntegrationRead(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        base_id=row.base_id,
+        name=row.name,
+        category=row.category,
+        transport=row.transport,
+        enabled=row.enabled,
+        config=dict(row.config_json or {}),
+        secrets_set=secrets_map,
+        health_state=row.health_state,
+        last_test_wib=format_wib(row.last_test_at),
+        last_error=row.last_error or NOT_RECORDED,
+        updated_at_wib=format_wib(row.updated_at),
+    )
+
+
+async def list_integrations(session: AsyncSession, *, tenant_id: str) -> list[IntegrationRead]:
+    stmt = (
+        select(IntegrationModel)
+        .where(IntegrationModel.tenant_id == tenant_id)
+        .order_by(IntegrationModel.category.asc(), IntegrationModel.name.asc())
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return [_to_read(r) for r in rows]
+
+
+async def save_integration(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    payload: IntegrationSaveRequest,
+    actor: str,
+) -> IntegrationRead:
+    if not VALID_INTEGRATION_ID.match(integration_id):
+        raise ValueError("Invalid integration ID. Use lowercase letters, digits, '-', '_' or '.'.")
+
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    existing_secrets = dict(row.secrets_json or {}) if row else {}
+    public_cfg, new_secrets = _split_config_and_secrets(payload.config, existing_secrets)
+    now = utc_now()
+
+    if row:
+        row.base_id = payload.base_id
+        row.name = payload.name
+        row.category = payload.category
+        row.transport = payload.transport
+        row.enabled = payload.enabled
+        row.config_json = public_cfg
+        row.secrets_json = new_secrets
+        if not payload.enabled:
+            row.health_state = SourceHealthState.SWITCHED_OFF.value
+        elif row.health_state == SourceHealthState.SWITCHED_OFF.value:
+            row.health_state = SourceHealthState.NO_ATTEMPT_YET.value
+        row.updated_at = now
+    else:
+        row = IntegrationModel(
+            tenant_id=tenant_id,
+            id=integration_id,
+            base_id=payload.base_id,
+            name=payload.name,
+            category=payload.category,
+            transport=payload.transport,
+            enabled=payload.enabled,
+            config_json=public_cfg,
+            secrets_json=new_secrets,
+            health_state=(
+                SourceHealthState.NO_ATTEMPT_YET.value
+                if payload.enabled
+                else SourceHealthState.SWITCHED_OFF.value
+            ),
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+
+    # Mirror RastroSOC / SIEM sources into Federation sources automatically.
+    if integration_id == "rastrosoc" or payload.base_id == "rastrosoc" or payload.category == "SIEM / Data Lake":
+        src_kind = SourceKind.RASTROSOC if "rastro" in integration_id else SourceKind.WEBHOOK
+        await create_or_update_source(
+            session,
+            tenant_id=tenant_id,
+            payload=SourceConfigCreate(
+                id=f"src-{integration_id}"[:64],
+                name=payload.name,
+                kind=src_kind,
+                config={"base_url": public_cfg.get("url") or public_cfg.get("base_url") or ""},
+                enabled=payload.enabled,
+            ),
+        )
+
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="integration.saved",
+        actor=actor,
+        payload={
+            "integration_id": integration_id,
+            "category": payload.category,
+            "transport": payload.transport,
+            "enabled": payload.enabled,
+            "secret_keys_present": sorted(new_secrets.keys()),
+        },
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _to_read(row)
+
+
+async def set_integration_enabled(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    enabled: bool,
+    actor: str,
+) -> IntegrationRead:
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+    row.enabled = enabled
+    row.health_state = (
+        SourceHealthState.NO_ATTEMPT_YET.value if enabled else SourceHealthState.SWITCHED_OFF.value
+    )
+    row.updated_at = utc_now()
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="integration.toggled",
+        actor=actor,
+        payload={"integration_id": integration_id, "enabled": enabled},
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _to_read(row)
+
+
+async def delete_integration(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    actor: str,
+) -> None:
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+    await session.delete(row)
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="integration.deleted",
+        actor=actor,
+        payload={"integration_id": integration_id},
+    )
+    await session.commit()
+
+
+async def test_integration(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+) -> IntegrationTestResult:
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+
+    cfg = dict(row.config_json or {})
+    secrets = dict(row.secrets_json or {})
+    url = str(cfg.get("url") or cfg.get("base_url") or cfg.get("server_url") or "").strip()
+    now = utc_now()
+    latency_ms: int | None = None
+
+    if row.transport == "stdio":
+        cmd = str(cfg.get("command") or "").strip()
+        if not cmd:
+            ok, msg = False, "Missing command for stdio MCP server."
+        else:
+            ok = True
+            msg = f"Stdio MCP command '{cmd}' validated (sandboxed; never auto-spawned during test)."
+    elif url:
+        # Enforce exact same anti-SSRF allowlist as mcp_runner before making outbound probe.
+        try:
+            _assert_egress_allowed(url)
+        except HTTPException as exc:
+            row.last_test_at = now
+            row.last_error = str(exc.detail)
+            row.health_state = SourceHealthState.UNHEALTHY.value
+            await session.commit()
+            return IntegrationTestResult(
+                id=integration_id,
+                success=False,
+                health_state=row.health_state,
+                message=f"Blocked by anti-SSRF policy: {exc.detail}",
+                latency_ms=None,
+                tested_at_wib=format_wib(now),
+            )
+
+        headers: dict[str, str] = {"Accept": "application/json"}
+        token = secrets.get("api_token") or secrets.get("token") or secrets.get("api_key") or secrets.get("bearer_token")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        t0 = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+                resp = await client.get(url, headers=headers)
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            ok = resp.status_code < 500
+            msg = f"Reachable: HTTP {resp.status_code} ({latency_ms} ms)"
+        except Exception as exc:
+            ok = False
+            msg = f"Connection failed: {exc}"
+    else:
+        ok = bool(secrets) or bool(cfg)
+        msg = (
+            "Configuration stored. Add a target URL to run a live reachability probe."
+            if ok
+            else "No URL or credentials configured yet."
+        )
+
+    row.last_test_at = now
+    row.last_error = None if ok else msg
+    row.health_state = SourceHealthState.HEALTHY.value if ok else SourceHealthState.FAILING_ONCE.value
+    row.updated_at = now
+    await session.commit()
+    return IntegrationTestResult(
+        id=integration_id,
+        success=ok,
+        health_state=row.health_state,
+        message=msg,
+        latency_ms=latency_ms,
+        tested_at_wib=format_wib(now),
+    )
+
+
+async def import_mcp_json(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    raw_json: str,
+    actor: str,
+) -> dict[str, Any]:
+    parsed = json.loads(raw_json)
+    servers = parsed.get("mcpServers") if isinstance(parsed, dict) else None
+    if not isinstance(servers, dict):
+        raise ValueError('JSON must contain a top-level "mcpServers" object.')
+
+    imported: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for raw_name, entry in servers.items():
+        if raw_name.startswith("_") or not isinstance(entry, dict):
+            continue
+        clean_id = re.sub(r"[^a-z0-9._-]", "-", raw_name.lower()).strip("-")[:80]
+        if not clean_id:
+            skipped.append({"name": raw_name, "reason": "Invalid server name"})
+            continue
+
+        if entry.get("url"):
+            transport = "http"
+            cfg: dict[str, Any] = {"url": str(entry["url"])}
+            headers = entry.get("headers") or {}
+            if isinstance(headers, dict):
+                auth = str(headers.get("Authorization") or "")
+                if auth.lower().startswith("bearer "):
+                    tok = auth.split(" ", 1)[1].strip()
+                    if tok and not tok.startswith("${"):
+                        cfg["api_token"] = tok
+            enabled = False
+        elif entry.get("command"):
+            transport = "stdio"
+            cfg = {
+                "command": str(entry["command"]),
+                "args": list(entry.get("args") or []),
+            }
+            env_map = entry.get("env") or {}
+            if isinstance(env_map, dict):
+                for ek, ev in env_map.items():
+                    if not ek.startswith("_") and isinstance(ev, str) and not ev.startswith("${"):
+                        cfg[ek.lower()] = ev
+            # Never auto-enable imported stdio commands until an admin reviews them.
+            enabled = False
+        else:
+            skipped.append({"name": raw_name, "reason": "Missing 'url' or 'command'"})
+            continue
+
+        await save_integration(
+            session,
+            tenant_id=tenant_id,
+            integration_id=clean_id,
+            payload=IntegrationSaveRequest(
+                name=raw_name,
+                category="Custom MCP",
+                transport=transport,
+                enabled=enabled,
+                config=cfg,
+            ),
+            actor=actor,
+        )
+        imported.append(clean_id)
+
+    return {"imported_count": len(imported), "imported_ids": imported, "skipped": skipped}
+
+
+def get_mcp_surface_info() -> dict[str, Any]:
+    tools = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8")).get("tools", []) if SNAPSHOT_PATH.exists() else []
+    base = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:7100").rstrip("/")
+    return {
+        "enabled": True,
+        "endpoint": f"{base}/mcp",
+        "path": "/mcp",
+        "protocol": "JSON-RPC 2.0",
+        "auth": "Bearer JWT or X-Agent-Internal-Token (RBAC + PostgreSQL RLS enforced)",
+        "mutating_tools": ["create_case", "propose_response_action"],
+        "readonly_blocked": True,
+        "tools": tools,
+    }
+
+
+async def get_ai_provider_config(session: AsyncSession, *, tenant_id: str) -> AIProviderConfigRead:
+    row = await session.get(AIProviderConfigModel, tenant_id)
+    if row is None:
+        return AIProviderConfigRead(
+            tenant_id=tenant_id,
+            default_model=os.getenv("BIFROST_DEFAULT_MODEL", "ollama/qwen2.5:7b"),
+            tier_models={
+                "L1": "ollama/qwen2.5:7b",
+                "L2": "ollama/qwen2.5:7b",
+                "L3": "ollama/qwen2.5:7b",
+                "hunt": "ollama/qwen2.5:7b",
+                "chat": "ollama/qwen2.5:7b",
+            },
+            providers={
+                "ollama": {"enabled": True, "base_url": os.getenv("OLLAMA_URL", "http://host.docker.internal:11434"), "api_key_set": False},
+                "openai": {"enabled": False, "base_url": "https://api.openai.com/v1", "api_key_set": bool(os.getenv("OPENAI_API_KEY"))},
+                "anthropic": {"enabled": False, "base_url": "https://api.anthropic.com", "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY"))},
+                "gemini": {"enabled": False, "base_url": "https://generativelanguage.googleapis.com", "api_key_set": bool(os.getenv("GEMINI_API_KEY"))},
+            },
+            updated_by="env-defaults",
+            updated_at_wib=NOT_RECORDED,
+        )
+
+    # Redact stored api_key fields before returning.
+    redacted_providers: dict[str, dict[str, Any]] = {}
+    for pname, pcfg in (row.providers_json or {}).items():
+        if not isinstance(pcfg, dict):
+            continue
+        redacted_providers[pname] = {
+            "enabled": bool(pcfg.get("enabled", False)),
+            "base_url": str(pcfg.get("base_url", "")),
+            "api_key_set": bool(pcfg.get("api_key")),
+        }
+    return AIProviderConfigRead(
+        tenant_id=row.tenant_id,
+        default_model=row.default_model,
+        tier_models=dict(row.tier_models_json or {}),
+        providers=redacted_providers,
+        updated_by=row.updated_by,
+        updated_at_wib=format_wib(row.updated_at),
+    )
+
+
+async def save_ai_provider_config(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    payload: AIProviderSaveRequest,
+    actor: str,
+) -> AIProviderConfigRead:
+    row = await session.get(AIProviderConfigModel, tenant_id)
+    existing_providers = dict(row.providers_json or {}) if row else {}
+    merged: dict[str, dict[str, Any]] = {}
+    for pname, pcfg in payload.providers.items():
+        prev = existing_providers.get(pname) or {}
+        incoming_key = str(pcfg.get("api_key") or "").strip()
+        merged[pname] = {
+            "enabled": bool(pcfg.get("enabled", prev.get("enabled", False))),
+            "base_url": str(pcfg.get("base_url", prev.get("base_url", ""))),
+            "api_key": incoming_key if incoming_key else prev.get("api_key", ""),
+        }
+
+    now = utc_now()
+    if row:
+        row.default_model = payload.default_model
+        row.tier_models_json = payload.tier_models
+        row.providers_json = merged
+        row.updated_by = actor
+        row.updated_at = now
+    else:
+        row = AIProviderConfigModel(
+            tenant_id=tenant_id,
+            default_model=payload.default_model,
+            tier_models_json=payload.tier_models,
+            providers_json=merged,
+            updated_by=actor,
+            updated_at=now,
+        )
+        session.add(row)
+
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="ai.providers_updated",
+        actor=actor,
+        payload={
+            "default_model": payload.default_model,
+            "tier_models": payload.tier_models,
+            "providers_enabled": [k for k, v in merged.items() if v.get("enabled")],
+        },
+    )
+    await session.commit()
+    return await get_ai_provider_config(session, tenant_id=tenant_id)

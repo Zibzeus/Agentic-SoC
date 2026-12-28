@@ -1,0 +1,554 @@
+@import './styles/tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--tx0);
+  background: var(--bg0);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono,
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 0.75rem;
+  background: var(--ac);
+  color: var(--ac-tx);
+  font-weight: 600;
+  border-radius: var(--r-sm);
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--ln2);
+    border-radius: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* ---- Animations (Vigil tokens) ---- */
+@keyframes vg-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.92); }
+}
+
+@keyframes vg-ring {
+  0% { opacity: 0.5; transform: scale(0.85); }
+  100% { opacity: 0; transform: scale(1.28); }
+}
+
+@keyframes vg-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.vg-rise {
+  animation: vg-rise 0.22s ease-out both;
+}
+
+.vg-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--good);
+  box-shadow: 0 0 0 3px var(--good-bg);
+  animation: vg-pulse 2.2s ease-in-out infinite;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* ---- Enterprise Shell ---- */
+.vg-shell {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--bg0);
+}
+
+.vg-sidebar {
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1);
+  border-inline-end: 1px solid var(--ln1);
+  transition: width 0.16s ease;
+  z-index: 30;
+}
+
+.vg-sidebar.collapsed {
+  width: var(--sidebar-rail-w);
+}
+
+.vg-brand {
+  height: var(--topbar-h);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-block-end: 1px solid var(--ln0);
+  flex-shrink: 0;
+}
+
+.vg-nav-group-label {
+  padding: 14px 14px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx3);
+}
+
+.vg-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: none;
+  border-inline-start: 3px solid transparent;
+  background: transparent;
+  color: var(--tx2);
+  font-size: 12.75px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: start;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.vg-nav-item:hover {
+  background: var(--bg2);
+  color: var(--tx0);
+}
+
+.vg-nav-item[aria-current="page"] {
+  background: var(--ac-bg);
+  color: var(--tx0);
+  border-inline-start-color: var(--ac);
+  font-weight: 600;
+}
+
+.vg-nav-item[aria-current="page"] svg {
+  color: var(--ac);
+}
+
+.vg-sidebar.collapsed .vg-nav-item {
+  justify-content: center;
+  padding: 9px 0;
+}
+
+.vg-sidebar.collapsed .vg-nav-text,
+.vg-sidebar.collapsed .vg-nav-group-label,
+.vg-sidebar.collapsed .vg-brand-meta,
+.vg-sidebar.collapsed .vg-nav-badge {
+  display: none;
+}
+
+.vg-main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.vg-topbar {
+  height: var(--topbar-h);
+  flex-shrink: 0;
+  padding: 0 18px;
+  background: var(--bg1);
+  border-block-end: 1px solid var(--ln1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vg-workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 22px 28px;
+  background:
+    radial-gradient(ellipse 65% 40% at 50% -10%, var(--ac-bg), transparent 70%),
+    var(--bg0);
+}
+
+.vg-copilot {
+  width: var(--copilot-w);
+  max-width: 92vw;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg1);
+  border-inline-start: 1px solid var(--ln1);
+  box-shadow: -12px 0 32px -20px var(--shadow);
+  z-index: 35;
+}
+
+@media (max-width: 900px) {
+  .vg-sidebar {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+  }
+  .vg-sidebar.mobile-open {
+    transform: translateX(0);
+    box-shadow: 12px 0 32px var(--shadow);
+  }
+  .vg-copilot {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+  }
+}
+
+/* ---- Reusable Vigil + RastroSOC Surface & Control Primitives ---- */
+.vg-card {
+  background: var(--bg1);
+  border: 1px solid var(--ln1);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px -18px var(--shadow);
+}
+
+.vg-panel {
+  background: var(--bg2);
+  border: 1px solid var(--ln0);
+  border-radius: var(--r-md);
+}
+
+.vg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--ln1);
+  background: var(--bg2);
+  color: var(--tx1);
+  white-space: nowrap;
+}
+
+.vg-pill.ac { background: var(--ac-bg); border-color: var(--ac-ln); color: var(--ac); }
+.vg-pill.good { background: var(--good-bg); border-color: var(--good-ln); color: var(--good); }
+.vg-pill.fair { background: var(--fair-bg); border-color: var(--fair-ln); color: var(--fair); }
+.vg-pill.poor { background: var(--poor-bg); border-color: var(--poor-ln); color: var(--poor); }
+.vg-pill.vio { background: var(--vio-bg); border-color: var(--vio-ln); color: var(--vio); }
+.vg-pill.teal { background: var(--teal-bg); border-color: rgba(20, 184, 166, 0.35); color: var(--teal); }
+
+.vg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ln2);
+  background: var(--bg2);
+  color: var(--tx0);
+  font-size: 12.25px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+  white-space: nowrap;
+}
+
+.vg-btn:hover:not(:disabled) {
+  background: var(--bg3);
+  border-color: var(--tx3);
+}
+
+.vg-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vg-btn-primary {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: var(--ac-tx);
+  font-weight: 600;
+}
+
+.vg-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--ac);
+}
+
+.vg-btn-danger {
+  background: var(--poor-bg);
+  border-color: var(--poor-ln);
+  color: var(--poor);
+}
+
+.vg-btn-danger:hover:not(:disabled) {
+  background: var(--poor);
+  color: #fff;
+}
+
+.vg-input,
+.vg-select {
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ln1);
+  background: var(--bg2);
+  color: var(--tx0);
+  font-size: 13px;
+  width: 100%;
+}
+
+.vg-input:focus,
+.vg-select:focus {
+  border-color: var(--ac);
+}
+
+input:user-invalid,
+select:user-invalid,
+textarea:user-invalid {
+  border-color: var(--poor);
+  background: var(--poor-bg);
+}
+
+.vg-sev-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.vg-sev-mark i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+/* ---- Native <dialog> ---- */
+dialog:modal {
+  overscroll-behavior: contain;
+  background: var(--bg1);
+  color: var(--tx0);
+  border: 1px solid var(--ln2);
+  border-radius: var(--r-lg);
+  padding: 0;
+  box-shadow: 0 24px 64px var(--shadow);
+  max-inline-size: min(92dvw, 34rem);
+  width: 100%;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+}
+
+/* ---- Responsive container-query tables ---- */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(520px, 72vh);
+  container-type: inline-size;
+  background: var(--bg1);
+  border: 1px solid var(--ln1);
+  border-radius: var(--r-lg);
+}
+
+.soc-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.75px;
+  text-align: start;
+}
+
+.soc-table caption {
+  caption-side: top;
+  text-align: start;
+  padding: 10px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tx2);
+  background: var(--bg1);
+  border-block-end: 1px solid var(--ln0);
+}
+
+.soc-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--bg2);
+}
+
+.soc-table th,
+.soc-table td {
+  padding: 9px 12px;
+  border-block-end: 1px solid var(--ln0);
+  vertical-align: middle;
+}
+
+.soc-table thead th {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tx2);
+}
+
+.soc-table tbody tr:hover td,
+.soc-table tbody tr:hover th {
+  background: var(--bg2);
+}
+
+.soc-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--bg1);
+  font-weight: 500;
+  color: var(--tx0);
+}
+
+@container (width < 600px) {
+  .soc-table,
+  .soc-table thead,
+  .soc-table tbody,
+  .soc-table tr,
+  .soc-table th,
+  .soc-table td {
+    display: block;
+  }
+
+  .soc-table thead {
+    display: none;
+  }
+
+  .soc-table tr {
+    margin: 8px;
+    border: 1px solid var(--ln1);
+    border-radius: var(--r-md);
+    background: var(--bg2);
+  }
+
+  .soc-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--bg3);
+    border-radius: var(--r-md) var(--r-md) 0 0;
+  }
+
+  .soc-table td[data-label]::before {
+    content: attr(data-label) ': ';
+    font-weight: 600;
+    color: var(--tx2);
+  }
+}
+
+/* ---- Kill-Chain 7-stage segmented bar (RastroSOC) ---- */
+.kc-bar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.kc-seg {
+  padding: 4px 2px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--ln0);
+  background: var(--bg2);
+  color: var(--tx3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kc-seg.active {
+  background: var(--fair-bg);
+  border-color: var(--fair-ln);
+  color: var(--fair);
+}
+
+.kc-seg.crit {
+  background: var(--poor-bg);
+  border-color: var(--poor-ln);
+  color: var(--poor);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

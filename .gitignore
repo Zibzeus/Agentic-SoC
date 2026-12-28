@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite
+*.sqlite3
+
+# Node
+node_modules/
+clients/web/dist/
+
+# Secrets & local env
+.env
+.local-admin-creds
+*.pem
+*.key
+
+# Logs & OS
+logs/
+.DS_Store
+
+# Local agent skills (nested git repos)
+.agents/

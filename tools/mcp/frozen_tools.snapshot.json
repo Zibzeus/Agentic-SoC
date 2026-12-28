@@ -1,0 +1,111 @@
+{
+  "version": "1.0.0",
+  "endpoint": "/mcp",
+  "protocol": "JSON-RPC 2.0",
+  "tools": [
+    {
+      "name": "list_findings",
+      "description": "List normalized findings for the current tenant.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "limit": {"type": "integer", "default": 50}
+        }
+      }
+    },
+    {
+      "name": "get_finding",
+      "description": "Fetch a single finding by ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"finding_id": {"type": "string"}},
+        "required": ["finding_id"]
+      }
+    },
+    {
+      "name": "list_cases",
+      "description": "List investigation cases for the current tenant.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "limit": {"type": "integer", "default": 50}
+        }
+      }
+    },
+    {
+      "name": "get_case",
+      "description": "Fetch a single case including its Epistemic Brief.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"case_id": {"type": "string"}},
+        "required": ["case_id"]
+      }
+    },
+    {
+      "name": "create_case",
+      "description": "Create an investigation case and optionally attach findings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "title": {"type": "string"},
+          "severity": {"type": "string", "default": "medium"},
+          "finding_ids": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["title"]
+      }
+    },
+    {
+      "name": "list_approvals",
+      "description": "List HITL and 4-Eyes approval requests.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "status": {"type": "string"}
+        }
+      }
+    },
+    {
+      "name": "propose_response_action",
+      "description": "Queue a response action for human/4-Eyes approval. Never executes directly.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "case_id": {"type": "string"},
+          "action_type": {"type": "string"},
+          "target_connector": {"type": "string", "default": "rastrosoc"},
+          "parameters": {"type": "object"},
+          "reason": {"type": "string"}
+        },
+        "required": ["action_type", "reason"]
+      }
+    },
+    {
+      "name": "recall_verdicts",
+      "description": "Search System of Learning verdict memory for similar prior cases.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"},
+          "query": {"type": "string"},
+          "top_k": {"type": "integer", "default": 5}
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "verify_ledger",
+      "description": "Cryptographically verify the SHA-256 hash-chained decision ledger.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {"type": "string", "default": "default-soc"}
+        }
+      }
+    }
+  ]
+}

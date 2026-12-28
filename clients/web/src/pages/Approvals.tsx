@@ -1,0 +1,204 @@
+import React, { useEffect, useState } from 'react'
+import { apiFetch, ApprovalItem } from '../api'
+import ConfirmDialog from '../components/ConfirmDialog'
+
+export default function Approvals({ onNotify }: { onNotify?: (msg: string) => void }) {
+  const [items, setItems] = useState<ApprovalItem[]>([])
+  const [msg, setMsg] = useState('')
+  const [error, setError] = useState('')
+  const [actionType, setActionType] = useState('isolate_host')
+  const [reason, setReason] = useState('')
+  const [pendingDecision, setPendingDecision] = useState<{
+    id: string
+    action: string
+    decision: 'approve' | 'reject'
+    destructive: boolean
+  } | null>(null)
+
+  const reload = () =>
+    apiFetch<ApprovalItem[]>('/api/v1/approvals')
+      .then(setItems)
+      .catch((e) => setError(String(e)))
+
+  useEffect(() => {
+    reload()
+  }, [])
+
+  const submitProposal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    try {
+      const created = await apiFetch<ApprovalItem>('/api/v1/approvals', {
+        method: 'POST',
+        body: JSON.stringify({
+          action_type: actionType,
+          target_connector: 'rastrosoc',
+          parameters: { agent_id: 'mock-win-fin-01' },
+          reason
+        })
+      })
+      const note = `Queued ${created.action_type} (${created.id}) requiring ${created.required_approvals} approval(s).`
+      setMsg(note)
+      setReason('')
+      onNotify?.(note)
+      reload()
+    } catch (err) {
+      setError(String(err))
+    }
+  }
+
+  const executeDecision = async (id: string, decision: 'approve' | 'reject') => {
+    setError('')
+    try {
+      const updated = await apiFetch<ApprovalItem>(`/api/v1/approvals/${id}/decide`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, comment: `${decision}d via console` })
+      })
+      const note = `Approval ${updated.id}: status=${updated.status} (${updated.approvers.length}/${updated.required_approvals})`
+      setMsg(note)
+      onNotify?.(note)
+      reload()
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div>
+        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
+          HITL &amp; 4-Eyes Approval Gate
+        </h1>
+        <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          Destructive actions (isolate_host, block_ip, disable_user, rtr_exec) require 2 distinct approvers.
+        </p>
+      </div>
+
+      <form onSubmit={submitProposal} className="vg-card grid gap-3 md:grid-cols-4" style={{ padding: '16px 18px' }}>
+        <div>
+          <label htmlFor="apr-action" style={{ display: 'block', fontSize: '11.5px', color: 'var(--tx2)', marginBottom: '4px' }}>Action Type</label>
+          <select id="apr-action" name="action_type" value={actionType} onChange={(e) => setActionType(e.target.value)} className="vg-select">
+            <option value="isolate_host">isolate_host (4-Eyes)</option>
+            <option value="block_ip">block_ip (4-Eyes)</option>
+            <option value="disable_user">disable_user (4-Eyes)</option>
+            <option value="rtr_exec">rtr_exec (4-Eyes)</option>
+            <option value="create_ticket">create_ticket (1-Eye)</option>
+          </select>
+        </div>
+        <div className="md:col-span-2">
+          <label htmlFor="apr-reason" style={{ display: 'block', fontSize: '11.5px', color: 'var(--tx2)', marginBottom: '4px' }}>
+            Justification <span aria-hidden="true">*</span>
+          </label>
+          <input id="apr-reason" name="reason" type="text" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Evidence summary for containment request" className="vg-input" />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+          <button type="submit" className="vg-btn vg-btn-primary" style={{ width: '100%', minHeight: '36px' }}>
+            Queue Proposal
+          </button>
+        </div>
+      </form>
+
+      {error && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
+          Error: {error}
+        </div>
+      )}
+      {msg && (
+        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
+          {msg}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {items.length === 0 ? (
+          <div className="vg-card" style={{ padding: '32px', textAlign: 'center', color: 'var(--tx3)' }}>
+            No approval requests queued.
+          </div>
+        ) : (
+          items.map((a) => (
+            <article key={a.id} className="vg-card" style={{ padding: '16px 18px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
+                    {a.action_type}
+                  </h2>
+                  {a.destructive && <span className="vg-pill poor">DESTRUCTIVE · 4-EYES</span>}
+                  <span className={`vg-pill ${a.status === 'approved' ? 'good' : a.status === 'rejected' ? 'poor' : 'fair'}`}>
+                    {a.status}
+                  </span>
+                </div>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--tx2)' }}>
+                  {a.approvers.length}/{a.required_approvals} approvers
+                </span>
+              </div>
+
+              {/* 4-Eyes Sign-Off Slots */}
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${a.required_approvals}, minmax(0, 1fr))`, gap: '8px', margin: '12px 0' }}>
+                {Array.from({ length: a.required_approvals }).map((_, idx) => {
+                  const approver = a.approvers[idx]
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 'var(--r-sm)',
+                        border: `1px solid ${approver ? 'var(--good-ln)' : 'var(--ln1)'}`,
+                        background: approver ? 'var(--good-bg)' : 'var(--bg2)',
+                        fontSize: '12px',
+                        color: approver ? 'var(--good)' : 'var(--tx3)'
+                      }}
+                    >
+                      <strong>Approver {idx + 1}: </strong>
+                      {approver ? `${approver} (signed)` : 'Waiting distinct reviewer'}
+                    </div>
+                  )
+                })}
+              </div>
+
+              <p style={{ margin: '0 0 4px', fontSize: '13px', color: 'var(--tx1)' }}>{a.reason || 'Not recorded'}</p>
+              <div style={{ fontSize: '11.5px', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
+                Requested by {a.requested_by} · connector: {a.target_connector} · {a.created_at_wib}
+              </div>
+
+              {a.status === 'pending' && (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    className="vg-btn vg-btn-primary"
+                    onClick={() => setPendingDecision({ id: a.id, action: a.action_type, decision: 'approve', destructive: a.destructive })}
+                  >
+                    Approve {a.action_type}
+                  </button>
+                  <button
+                    type="button"
+                    className="vg-btn vg-btn-danger"
+                    onClick={() => setPendingDecision({ id: a.id, action: a.action_type, decision: 'reject', destructive: a.destructive })}
+                  >
+                    Reject
+                  </button>
+                </div>
+              )}
+            </article>
+          ))
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={pendingDecision !== null}
+        title={pendingDecision?.decision === 'approve' ? `Confirm approval for ${pendingDecision.action}?` : `Reject ${pendingDecision?.action ?? 'proposal'}?`}
+        message={
+          pendingDecision?.destructive
+            ? 'This is a destructive action governed by 4-Eyes policy. Your decision is recorded permanently in the SHA-256 ledger.'
+            : 'Your decision will be recorded in the SHA-256 decision ledger.'
+        }
+        confirmLabel={pendingDecision?.decision === 'approve' ? 'Confirm Approve' : 'Confirm Reject'}
+        destructive={pendingDecision?.decision === 'reject' || Boolean(pendingDecision?.destructive)}
+        onCancel={() => setPendingDecision(null)}
+        onConfirm={() => {
+          if (pendingDecision) void executeDecision(pendingDecision.id, pendingDecision.decision)
+          setPendingDecision(null)
+        }}
+      />
+    </div>
+  )
+}
