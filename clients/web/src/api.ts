@@ -160,6 +160,7 @@ export interface ApprovalItem {
   proposer_id?: string | null
   approvers: string[]
   reason: string
+  execution_result?: Record<string, unknown> | null
   created_at_wib: string
   executed_at_wib: string
 }
@@ -302,4 +303,24 @@ export interface AIProviderConfig {
   providers: Record<string, { enabled: boolean; base_url: string; api_key_set: boolean }>
   updated_by: string
   updated_at_wib: string
+}
+
+export interface McpDiscoverResult {
+  server: string
+  transport: string
+  tools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>
+}
+
+export interface McpCallResult {
+  server: string
+  transport: string
+  tool: string
+  result: Record<string, unknown>
+  wrapped: string
+}
+
+export interface SecretsRotateResult {
+  active_key_id: string
+  rotated_integration_fields: number
+  rotated_ai_provider_keys: number
 }

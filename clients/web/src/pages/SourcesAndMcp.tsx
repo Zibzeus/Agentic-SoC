@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiFetch, formatError, IntegrationItem, IntegrationTestResult } from '../api'
+import {
+  apiFetch,
+  formatError,
+  IntegrationItem,
+  IntegrationTestResult,
+  McpCallResult,
+  McpDiscoverResult,
+  SecretsRotateResult
+} from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import CustomMcpBuilder from '../components/CustomMcpBuilder'
 import { Icon } from '../components/Icons'
@@ -24,6 +32,11 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
   const [wizardMeta, setWizardMeta] = useState<IntegrationMetadata | null>(null)
   const [wizardExisting, setWizardExisting] = useState<IntegrationItem | null>(null)
   const [removing, setRemoving] = useState<IntegrationItem | null>(null)
+  const [inspecting, setInspecting] = useState<IntegrationItem | null>(null)
+  const [discovered, setDiscovered] = useState<McpDiscoverResult | null>(null)
+  const [selectedTool, setSelectedTool] = useState('')
+  const [toolArgsJson, setToolArgsJson] = useState('{}')
+  const [toolCallOut, setToolCallOut] = useState<McpCallResult | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
@@ -131,6 +144,59 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
     setWizardExisting(item)
   }
 
+  const discoverTools = async (item: IntegrationItem) => {
+    setBusy(item.id)
+    setError('')
+    setInspecting(item)
+    setDiscovered(null)
+    setToolCallOut(null)
+    try {
+      const res = await apiFetch<McpDiscoverResult>(`/api/v1/integrations/${item.id}/discover`, { method: 'POST' })
+      setDiscovered(res)
+      setSelectedTool(res.tools[0]?.name || '')
+      notify(`Discovered ${res.tools.length} tool(s) from '${item.name}'.`)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const runToolCall = async () => {
+    if (!inspecting || !selectedTool) return
+    setBusy(inspecting.id)
+    setError('')
+    setToolCallOut(null)
+    try {
+      const parsedArgs = toolArgsJson.trim() ? JSON.parse(toolArgsJson) : {}
+      const res = await apiFetch<McpCallResult>(`/api/v1/integrations/${inspecting.id}/call`, {
+        method: 'POST',
+        body: JSON.stringify({ tool: selectedTool, arguments: parsedArgs })
+      })
+      setToolCallOut(res)
+      notify(`Executed tool '${selectedTool}' on '${inspecting.name}'.`)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const rotateSecrets = async () => {
+    setBusy('rotate')
+    setError('')
+    try {
+      const res = await apiFetch<SecretsRotateResult>('/api/v1/admin/secrets/rotate', { method: 'POST' })
+      notify(
+        `Rotated secrets to key '${res.active_key_id}' (${res.rotated_integration_fields} integration field(s), ${res.rotated_ai_provider_keys} AI key(s)).`
+      )
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const tabs: Array<[IntTab, string, number | null]> = [
     ['connected', 'Connected', stats.connected],
     ['add', 'Add integration', INTEGRATION_CATALOG.length],
@@ -151,6 +217,9 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="vg-btn" disabled={busy === 'rotate'} onClick={rotateSecrets}>
+            <Icon name="lock" size={14} /> Rotate Keys
+          </button>
           <button type="button" className="vg-btn" onClick={() => setTab('custom')}>
             <Icon name="sparkle" size={14} /> Build custom MCP
           </button>
@@ -260,6 +329,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => openEdit(item)}>Configure</button>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => testItem(item)}>Test</button>
+                          <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id || !item.enabled} onClick={() => discoverTools(item)}>Tools</button>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => toggleEnabled(item)}>
                             {item.enabled ? 'Disable' : 'Enable'}
                           </button>
@@ -275,6 +345,50 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
             </table>
           </div>
         )
+      )}
+
+      {tab === 'connected' && inspecting && (
+        <section className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h2 className="vg-section-title">MCP Tool Inspector — {inspecting.name}</h2>
+            <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '0.75rem' }} onClick={() => setInspecting(null)}>
+              Close
+            </button>
+          </div>
+          {!discovered ? (
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--tx2)' }}>
+              {busy === inspecting.id ? 'Discovering MCP tools…' : 'No tools discovered yet.'}
+            </p>
+          ) : discovered.tools.length === 0 ? (
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--tx2)' }}>Server returned 0 tools.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div className="grid gap-2 md:grid-cols-3">
+                <select className="vg-select" aria-label="Select MCP tool" value={selectedTool} onChange={(e) => setSelectedTool(e.target.value)}>
+                  {discovered.tools.map((t) => (
+                    <option key={t.name} value={t.name}>{t.name}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  className="vg-input md:col-span-2 font-mono"
+                  aria-label="Tool JSON arguments"
+                  value={toolArgsJson}
+                  onChange={(e) => setToolArgsJson(e.target.value)}
+                  placeholder='{"query": "..."}'
+                />
+              </div>
+              <button type="button" disabled={busy === inspecting.id || !selectedTool} className="vg-btn vg-btn-primary" style={{ alignSelf: 'flex-start' }} onClick={runToolCall}>
+                Run Test Tool Call
+              </button>
+              {toolCallOut && (
+                <pre style={{ margin: 0, padding: '12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--ln1)', background: 'var(--bg0)', color: 'var(--tx0)', fontSize: '0.75rem', overflowX: 'auto', maxHeight: '240px' }}>
+                  {toolCallOut.wrapped}
+                </pre>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {tab === 'add' && (
