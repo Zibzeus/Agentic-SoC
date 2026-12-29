@@ -18,6 +18,7 @@ from packages.shared.schemas import (
     McpJsonImportRequest,
     Role,
 )
+from services.api.core.bifrost_sync import fetch_bifrost_models, sync_providers_to_bifrost
 from services.api.core.integrations import (
     delete_integration,
     discover_ai_provider_models,
@@ -228,3 +229,16 @@ async def api_discover_ai_provider_models(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ai/providers/sync-bifrost", dependencies=_WRITE_ROLES)
+async def api_sync_ai_providers_bifrost(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    return await sync_providers_to_bifrost(session, tenant_id=actor.tenant_id)
+
+
+@router.get("/ai/bifrost/models")
+async def api_list_bifrost_models(actor: AuthContext = Depends(get_current_actor)) -> dict[str, Any]:
+    return await fetch_bifrost_models()

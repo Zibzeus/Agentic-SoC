@@ -50,8 +50,9 @@ class AgentRuntimeWorker:
         ).rstrip("/")
         self.bifrost = BifrostClient(
             base_url=bifrost_url or os.getenv("BIFROST_URL", "http://127.0.0.1:7108"),
-            default_model=os.getenv("BIFROST_DEFAULT_MODEL", "ollama/qwen2.5:7b"),
+            default_model=os.getenv("BIFROST_DEFAULT_MODEL", "ollama/foundation-sec-8b-reasoning"),
             offline_fallback=os.getenv("BIFROST_OFFLINE_FALLBACK", "true").lower() in {"1", "true", "yes"},
+            timeout_seconds=180.0,
         )
         self.nats = NatsBus(self.nats_url)
         self.agents = load_all_agents(REPO_ROOT / "agents" / "manifests")
@@ -82,8 +83,9 @@ class AgentRuntimeWorker:
         system_prompt = triage_agent.system if triage_agent else "You are an L1 SOC Triage Agent."
         wrapped_event = wrap_untrusted_tool_result("control-plane", "finding_event", json.dumps(payload))
 
-        # Consult System of Learning for historical verdict recall
+        # Consult System of Learning for historical verdict recall & tenant L1 model
         recalled: list[dict[str, Any]] = []
+        l1_model = self.bifrost.default_model
         if self.internal_token:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
@@ -94,10 +96,19 @@ class AgentRuntimeWorker:
                     )
                     if r.status_code == 200:
                         recalled = r.json()
+                    p_resp = await client.get(
+                        f"{self.api_url}/api/v1/ai/providers",
+                        headers=self._api_headers(tenant_id),
+                    )
+                    if p_resp.status_code == 200:
+                        tier_l1 = str(((p_resp.json() or {}).get("tier_models") or {}).get("L1") or "").strip()
+                        if tier_l1:
+                            l1_model = tier_l1
             except Exception as exc:
-                logger.warning("Verdict recall unavailable: %s", exc)
+                logger.warning("Verdict recall/model lookup unavailable: %s", exc)
 
         llm_result = await self.bifrost.chat_completion(
+            model=l1_model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {
@@ -152,7 +163,7 @@ class AgentRuntimeWorker:
         if not self.internal_token:
             return {"status": "error", "detail": "AGENT_INTERNAL_TOKEN not configured."}
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=240.0) as client:
                 r = await client.post(
                     f"{self.api_url}/api/v1/runs/{run_id}/execute",
                     headers=self._api_headers(tenant_id),

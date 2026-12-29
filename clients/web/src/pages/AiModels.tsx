@@ -3,6 +3,8 @@ import {
   AIProviderConfig,
   AIProviderDiscoverResult,
   apiFetch,
+  BifrostModelsResponse,
+  BifrostSyncResult,
   FinOpsSummary,
   FinOpsUsageStatus,
   formatError
@@ -49,6 +51,9 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
   const [keysDraft, setKeysDraft] = useState<Record<string, string>>({})
   const [discovered, setDiscovered] = useState<Record<string, AIProviderDiscoverResult>>({})
   const [discoverBusy, setDiscoverBusy] = useState<Record<string, boolean>>({})
+  const [bifrostModels, setBifrostModels] = useState<string[]>([])
+  const [syncResult, setSyncResult] = useState<BifrostSyncResult | null>(null)
+  const [syncingBifrost, setSyncingBifrost] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
@@ -98,12 +103,14 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
     Promise.all([
       apiFetch<AIProviderConfig>('/api/v1/ai/providers'),
       apiFetch<FinOpsSummary>('/api/v1/finops/summary'),
-      apiFetch<FinOpsUsageStatus>('/api/v1/finops/policy')
+      apiFetch<FinOpsUsageStatus>('/api/v1/finops/policy'),
+      apiFetch<BifrostModelsResponse>('/api/v1/ai/bifrost/models').catch(() => null)
     ])
-      .then(([c, fo, bp]) => {
+      .then(([c, fo, bp, bf]) => {
         setCfg(c)
         setFinops(fo)
         setBudget(bp)
+        if (bf?.models) setBifrostModels(bf.models)
         if (!autoFetchedRef.current) {
           autoFetchedRef.current = true
           for (const [pname, p] of Object.entries(c.providers)) {
@@ -123,8 +130,8 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
 
   const allModels = useMemo(() => {
     const dynamicModels = Object.values(discovered).flatMap((d) => d.models)
-    return Array.from(new Set([...dynamicModels, ...PRESET_MODELS]))
-  }, [discovered])
+    return Array.from(new Set([...bifrostModels, ...dynamicModels, ...PRESET_MODELS]))
+  }, [bifrostModels, discovered])
 
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase()
@@ -133,9 +140,29 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
   }, [allModels, modelSearch])
 
   const discoveredTotal = useMemo(
-    () => new Set(Object.values(discovered).flatMap((d) => d.models)).size,
-    [discovered]
+    () => new Set([...bifrostModels, ...Object.values(discovered).flatMap((d) => d.models)]).size,
+    [bifrostModels, discovered]
   )
+
+  const syncToBifrost = async () => {
+    setError('')
+    setSyncingBifrost(true)
+    try {
+      const res = await apiFetch<BifrostSyncResult>('/api/v1/ai/providers/sync-bifrost', { method: 'POST' })
+      setSyncResult(res)
+      const bf = await apiFetch<BifrostModelsResponse>('/api/v1/ai/bifrost/models').catch(() => null)
+      if (bf?.models) setBifrostModels(bf.models)
+      const note = res.synced
+        ? `Synced ${res.providers_synced.length} provider(s) to Bifrost (${res.bifrost_models_count} model(s) live).`
+        : `Bifrost sync reported issues: ${res.errors.join('; ')}`
+      setMsg(note)
+      onNotify?.(note)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setSyncingBifrost(false)
+    }
+  }
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -222,9 +249,19 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
             Pair a local SLM (e.g. Foundation-Sec-8B-Reasoning Q4_K_M for L1) with any OpenAI-compatible router (9Router, LiteLLM, vLLM).
           </p>
         </div>
-        <button type="submit" disabled={busy} className="vg-btn vg-btn-primary">
-          {busy ? 'Saving…' : 'Save AI Settings'}
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          {syncResult && (
+            <span className={`vg-pill ${syncResult.synced ? 'good' : 'fair'}`} title={syncResult.errors.join('; ') || syncResult.synced_at_wib}>
+              {syncResult.synced ? `Bifrost synced · ${syncResult.bifrost_models_count} models` : 'Bifrost sync warning'}
+            </span>
+          )}
+          <button type="button" disabled={syncingBifrost} className="vg-btn" onClick={syncToBifrost}>
+            {syncingBifrost ? 'Syncing Bifrost…' : 'Sync to Bifrost'}
+          </button>
+          <button type="submit" disabled={busy} className="vg-btn vg-btn-primary">
+            {busy ? 'Saving…' : 'Save AI Settings'}
+          </button>
+        </div>
       </div>
 
       {error && <StatusBanner tone="error" message={error} onRetry={load} />}

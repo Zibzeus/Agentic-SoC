@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.llm_gateway import (
     BifrostClient,
     is_zero_cost_model,
-    select_model,
 )
 from packages.shared.schemas import (
     DeepHuntCreate,
@@ -27,6 +26,7 @@ from packages.shared.schemas import (
 )
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry
+from services.api.core.llm_runtime import _LOCAL_OLLAMA_SEMAPHORE, resolve_tier_model
 from services.api.core.memory import recall_verdicts
 from services.api.db.models import (
     CaseModel,
@@ -212,10 +212,16 @@ async def run_bounded_deep_hunt(
     actor: str,
     bifrost: BifrostClient | None = None,
 ) -> DeepHuntRead:
-    model = (payload.model or select_model("hunt")).strip()
+    if payload.model and payload.model.strip():
+        model, _ = await resolve_tier_model(
+            session, tenant_id=tenant_id, tier="hunt", explicit_model=payload.model
+        )
+    else:
+        model, _ = await resolve_tier_model(session, tenant_id=tenant_id, tier="hunt")
     client = bifrost or BifrostClient(
         base_url=os.getenv("BIFROST_URL", "http://127.0.0.1:7108"),
         default_model=model,
+        timeout_seconds=180.0,
     )
     hunt_id = f"hunt-{uuid.uuid4().hex[:12]}"
     routing_note = ""
@@ -311,28 +317,37 @@ async def run_bounded_deep_hunt(
             c_tok = min(max(1, remaining_tokens - p_tok), max(24, len(synthesis) // 4))
             call_usd = 0.0
         else:
+            hunt_messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a Bounded Deep Hunt SOC analyst. Cite only provided counts. "
+                        "Never fabricate missing logs; report 'Not recorded' when absent."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Hypothesis: {payload.hypothesis}\nRound {rnd} focus: {query_term}\n"
+                        f"Matches: findings={len(matched_findings)}, iocs={len(matched_iocs)}, "
+                        f"recalled_verdicts={len(recalled)}. Summarize next check concisely."
+                    ),
+                },
+            ]
             try:
-                llm_resp = await client.chat_completion(
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are a Bounded Deep Hunt SOC analyst. Cite only provided counts. "
-                                "Never fabricate missing logs; report 'Not recorded' when absent."
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Hypothesis: {payload.hypothesis}\nRound {rnd} focus: {query_term}\n"
-                                f"Matches: findings={len(matched_findings)}, iocs={len(matched_iocs)}, "
-                                f"recalled_verdicts={len(recalled)}. Summarize next check concisely."
-                            ),
-                        },
-                    ],
-                    model=model,
-                    max_tokens=min(remaining_tokens, 512),
-                )
+                if model.lower().startswith("ollama/"):
+                    async with _LOCAL_OLLAMA_SEMAPHORE:
+                        llm_resp = await client.chat_completion(
+                            messages=hunt_messages,
+                            model=model,
+                            max_tokens=min(remaining_tokens, 512),
+                        )
+                else:
+                    llm_resp = await client.chat_completion(
+                        messages=hunt_messages,
+                        model=model,
+                        max_tokens=min(remaining_tokens, 512),
+                    )
             except Exception as exc:
                 if fallback_active:
                     raise FinOpsBudgetExceededError(

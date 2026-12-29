@@ -26,6 +26,7 @@ from packages.shared.schemas import (
     SourceKind,
 )
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
+from services.api.core.bifrost_sync import sync_providers_to_bifrost
 from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry
 from services.api.db.models import AIProviderConfigModel, IntegrationModel, UserModel
@@ -457,13 +458,13 @@ async def get_ai_provider_config(session: AsyncSession, *, tenant_id: str) -> AI
     if row is None:
         return AIProviderConfigRead(
             tenant_id=tenant_id,
-            default_model=os.getenv("BIFROST_DEFAULT_MODEL", "ollama/qwen2.5:7b"),
+            default_model=os.getenv("BIFROST_DEFAULT_MODEL", "ollama/foundation-sec-8b-reasoning"),
             tier_models={
-                "L1": "ollama/qwen2.5:7b",
-                "L2": "ollama/qwen2.5:7b",
-                "L3": "ollama/qwen2.5:7b",
-                "hunt": "ollama/qwen2.5:7b",
-                "chat": "ollama/qwen2.5:7b",
+                "L1": "ollama/foundation-sec-8b-reasoning",
+                "L2": "ollama/foundation-sec-8b-reasoning",
+                "L3": "ollama/foundation-sec-8b-reasoning",
+                "hunt": "ollama/foundation-sec-8b-reasoning",
+                "chat": "ollama/foundation-sec-8b-reasoning",
             },
             providers=defaults,
             updated_by="env-defaults",
@@ -645,6 +646,10 @@ async def save_ai_provider_config(
         },
     )
     await session.commit()
+    try:
+        await sync_providers_to_bifrost(session, tenant_id=tenant_id)
+    except Exception:
+        pass
     return await get_ai_provider_config(session, tenant_id=tenant_id)
 
 

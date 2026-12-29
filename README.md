@@ -1,7 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v0.7.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.7.0)
+[![Release](https://img.shields.io/badge/Release-v0.8.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.8.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -77,6 +77,7 @@ flowchart LR
 | **Hybrid STIX 2.1, TAXII 2.1 & Official CISA KEV** | Active TAXII 2.1 feed CRUD (keys encrypted `enc:v2-pq`, strict anti-SSRF), pinned official `cisa.gov` KEV sync, passive STIX 2.1 bundle push, STIX 2.1 export, and automatic Retrospective TI Re-Sweep. |
 | **Vendor-Agnostic AI Hub & Local SLM Profile** | Generic `openai_compatible` router provider (works with 9Router, LiteLLM, vLLM) with automatic `/v1/models` discovery & searchable model picker per tier, plus optional Ollama `--profile local-slm` helper (`tools/setup_local_slm.sh`) for `Foundation-Sec-8B-Reasoning` Q4_K_M on L1. |
 | **Proxied `Docs & API` Gateway** | 13th sidebar page (`Docs & API`) + Nginx proxy for `/docs` (Swagger UI), `/redoc`, and `/openapi.json` directly on `:7100` for LAN teammates. |
+| **Real End-to-End Bifrost LLM Execution** | Dynamic provider & `enc:v2-pq` key sync into Bifrost v2.2.x (`bifrost_sync.py`), unified tenant runtime (`llm_runtime.py`) with CPU-safe `ollama/*` semaphore, strict fail-closed errors, and real LLM wiring across **Copilot Chat** (`POST /api/v1/copilot/chat`), **Bounded Deep Hunt** (`mock_mode=false` default), **Agent Swarms**, **Autonomous Workflows**, and **L1 Worker**. |
 
 ---
 

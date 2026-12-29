@@ -656,3 +656,40 @@ export interface AIProviderDiscoverResult {
   latency_ms: number
   error: string | null
 }
+
+export interface BifrostSyncResult {
+  synced: boolean
+  bifrost_url: string
+  providers_synced: string[]
+  bifrost_models_count: number
+  errors: string[]
+  synced_at_wib: string
+}
+
+export interface BifrostModelsResponse {
+  reachable: boolean
+  bifrost_url: string
+  models: string[]
+  count: number
+  error: string | null
+}
+
+export interface CopilotChatResponse {
+  reply: string
+  model: string
+  mode: string
+  latency_ms: number
+  routing_note: string
+  usage: {
+    prompt_tokens: number
+    completion_tokens: number
+    total_tokens: number
+    estimated_usd: number
+  }
+  context_counts: {
+    cases: number
+    findings: number
+    iocs: number
+    verdicts: number
+  }
+}

@@ -17,6 +17,7 @@ from packages.shared.nats_client import NatsBus
 from packages.shared.runtime_config import clear_runtime_overrides, get_list_setting
 from packages.shared.time_utils import format_wib, wib_now
 from services.api.core.auth import get_bootstrap_code
+from services.api.core.bifrost_sync import sync_providers_to_bifrost
 from services.api.core.metrics import metrics_registry
 from services.api.core.settings import load_startup_settings
 from services.api.db.session import DatabaseManager
@@ -26,6 +27,7 @@ from services.api.routers import (
     approvals,
     auth,
     cases,
+    copilot,
     evals,
     federation,
     hunts,
@@ -57,8 +59,9 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
             async with app.state.db.session_maker() as session:
                 await set_tenant_rls(session, default_tid)
                 await load_startup_settings(session, tenant_id=default_tid)
+                await sync_providers_to_bifrost(session, tenant_id=default_tid)
         except Exception:
-            logger.debug("Startup platform settings load skipped", exc_info=True)
+            logger.debug("Startup platform settings/Bifrost sync skipped", exc_info=True)
         resolved_nats = os.getenv("NATS_URL", "") if nats_url is None else nats_url
         app.state.nats = NatsBus(resolved_nats)
         nats_ok = await app.state.nats.connect()
@@ -77,7 +80,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
 
     app = FastAPI(
         title="Agentic-Soc Control Plane",
-        version="0.7.0",
+        version="0.8.0",
         description="Standalone SIEM-agnostic AGPL-3.0 Agentic SOC Platform.",
         lifespan=lifespan,
     )
@@ -117,7 +120,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
         return {
             "ok": True,
             "service": "agentic-soc-api",
-            "version": "0.7.0",
+            "version": "0.8.0",
             "env": os.getenv("ENV", "development"),
             "time_wib": format_wib(wib_now()),
         }
@@ -131,6 +134,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
     app.include_router(agents_swarm.router)
     app.include_router(memory_ti.router)
     app.include_router(hunts.router)
+    app.include_router(copilot.router)
     app.include_router(evals.router)
     app.include_router(integrations.router)
     app.include_router(mcp_server.router)

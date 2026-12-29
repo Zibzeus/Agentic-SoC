@@ -117,8 +117,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://agentic_app:agentic_app_dev_only@postgres:5432/agentic_soc}
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-change-me-bifrost-password}
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
+      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/foundation-sec-8b-reasoning}
       BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
       MCP_RUNNER_URL: http://mcp-runner:7102
@@ -175,7 +176,7 @@ services:
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
+      BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/foundation-sec-8b-reasoning}
       BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
       MCP_RUNNER_URL: http://mcp-runner:7102
       HEARTBEAT_FILE: /tmp/agent_runtime.heartbeat
