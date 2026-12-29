@@ -298,7 +298,7 @@ export default function IntegrationWizard({ meta, existing, onClose, onSaved }: 
           {step === 2 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px', color: 'var(--tx1)' }}>
               <p style={{ margin: 0 }}>
-                SIEM / Data Lake integrations (including <strong>RastroSOC</strong>) are mirrored into Federation sources automatically.
+                SIEM / Data Lake integrations (including <strong>Generic SIEM / Webhook</strong>) are mirrored into Federation sources automatically.
               </p>
               <div className="vg-panel" style={{ padding: '12px', fontSize: '12px', color: 'var(--tx2)' }}>
                 Default autonomy tier stays conservative (<code style={{ color: 'var(--ac)' }}>enrich_triage</code>). Destructive containment always waits for <strong>4-Eyes</strong> human approval.

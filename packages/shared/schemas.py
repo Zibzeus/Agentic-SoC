@@ -76,7 +76,7 @@ DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset(
 
 
 class SourceKind(StrEnum):
-    RASTROSOC = "rastrosoc"
+    GENERIC_SIEM = "generic_siem"
     WEBHOOK = "webhook"
     WAZUH = "wazuh"
     ELASTIC = "elastic"
@@ -246,7 +246,7 @@ class CaseVerdictSubmit(BaseModel):
 
 class CaseContainmentPropose(BaseModel):
     action_type: str = Field(pattern="^(isolate_host|block_ip|disable_user|rtr_exec)$")
-    target_connector: str = "rastrosoc"
+    target_connector: str = "generic_siem"
     parameters: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=1, max_length=1000)
 
@@ -281,7 +281,7 @@ class ApprovalRequestCreate(BaseModel):
     case_id: str | None = None
     run_id: str | None = None
     action_type: str = Field(min_length=1, max_length=120)
-    target_connector: str = "rastrosoc"
+    target_connector: str = "generic_siem"
     parameters: dict[str, Any] = Field(default_factory=dict)
     reason: str = ""
     requested_by: str = "agent:responder"
@@ -471,6 +471,7 @@ class DeepHuntRead(BaseModel):
     what_this_checks: list[str]
     what_it_cannot_see: list[str]
     rounds: list[DeepHuntRoundRead]
+    routing_note: str = ""
     created_by: str
     created_at_wib: str
 
@@ -481,6 +482,50 @@ class FinOpsSummaryRead(BaseModel):
     total_spent_usd: float | str
     by_model: dict[str, dict[str, Any]]
     zero_cost_share_pct: float | str
+
+
+class FinOpsPolicyUpdate(BaseModel):
+    daily_budget_usd: float = Field(default=5.0, gt=0.0, le=100000.0)
+    monthly_budget_usd: float = Field(default=100.0, gt=0.0, le=1000000.0)
+    daily_token_limit: int = Field(default=200000, ge=1000, le=500000000)
+    warn_pct: int = Field(default=70, ge=1, le=99)
+    critical_pct: int = Field(default=90, ge=2, le=100)
+    ollama_fallback_enabled: bool = True
+    ollama_fallback_model: str = Field(default="ollama/llama3.1:8b", min_length=1, max_length=160)
+
+
+class FinOpsPolicyRead(BaseModel):
+    tenant_id: str
+    daily_budget_usd: float
+    monthly_budget_usd: float
+    daily_token_limit: int
+    warn_pct: int
+    critical_pct: int
+    ollama_fallback_enabled: bool
+    ollama_fallback_model: str
+    updated_by: str
+    updated_at_wib: str
+
+
+class FinOpsUsageStatusRead(BaseModel):
+    policy: FinOpsPolicyRead
+    daily_spent_usd: float
+    monthly_spent_usd: float
+    daily_tokens_used: int
+    daily_pct: float
+    monthly_pct: float
+    token_pct: float
+    max_pct: float
+    status: str
+
+
+class WebhookSecretRotateRead(BaseModel):
+    source_id: str
+    webhook_secret: str
+    signature_header: str = "X-Webhook-Signature"
+    timestamp_header: str = "X-Webhook-Timestamp"
+    algorithm: str = "HMAC-SHA256"
+    note: str = "Save this secret now; it is encrypted at rest (ML-KEM-768 enc:v2-pq) and shown only once."
 
 
 class EvalScenarioRead(BaseModel):

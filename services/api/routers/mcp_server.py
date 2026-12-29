@@ -122,7 +122,7 @@ async def mcp_endpoint(
                 req=ApprovalRequestCreate(
                     case_id=args.get("case_id"),
                     action_type=str(args["action_type"]),
-                    target_connector=str(args.get("target_connector", "rastrosoc")),
+                    target_connector=str(args.get("target_connector", "generic_siem")),
                     parameters=dict(args.get("parameters") or {}),
                     reason=str(args["reason"]),
                     requested_by=f"mcp:{actor.username}",

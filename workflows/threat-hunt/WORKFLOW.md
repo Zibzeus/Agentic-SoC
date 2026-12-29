@@ -13,7 +13,7 @@ phases:
   - id: correlate
     agent: correlator
     name: "Cross-Source Correlation"
-    tools: [list_findings, rastrosoc_search_alerts]
+    tools: [list_findings, siem_search_alerts]
     approval_required: false
     instructions: |
       Search findings and connected SIEM telemetry for multi-stage patterns and summarize blind spots.

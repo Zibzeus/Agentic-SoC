@@ -178,9 +178,9 @@ async def save_integration(
         )
         session.add(row)
 
-    # Mirror RastroSOC / SIEM sources into Federation sources automatically.
-    if integration_id == "rastrosoc" or payload.base_id == "rastrosoc" or payload.category == "SIEM / Data Lake":
-        src_kind = SourceKind.RASTROSOC if "rastro" in integration_id else SourceKind.WEBHOOK
+    # Mirror SIEM / Data Lake integrations into Federation sources automatically.
+    if integration_id in {"generic-siem", "siem-generic"} or payload.base_id in {"generic-siem", "siem-generic"} or payload.category == "SIEM / Data Lake":
+        src_kind = SourceKind.GENERIC_SIEM if integration_id in {"generic-siem", "siem-generic"} else SourceKind.WEBHOOK
         await create_or_update_source(
             session,
             tenant_id=tenant_id,

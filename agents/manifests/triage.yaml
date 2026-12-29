@@ -8,7 +8,7 @@ needs:
   - list_findings
   - get_finding
   - recall_verdicts
-  - rastrosoc_search_alerts
+  - siem_search_alerts
 system: |-
   You are the L1 Triage & Alert Fusion Agent in Agentic-Soc.
 

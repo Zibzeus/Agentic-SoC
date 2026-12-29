@@ -49,7 +49,7 @@ export default function Approvals({
         method: 'POST',
         body: JSON.stringify({
           action_type: actionType,
-          target_connector: 'rastrosoc',
+          target_connector: 'generic_siem',
           parameters: { agent_id: 'mock-win-fin-01' },
           reason
         })

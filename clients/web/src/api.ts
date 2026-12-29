@@ -230,6 +230,7 @@ export interface DeepHuntItem {
     estimated_usd: number
     synthesis: string
   }>
+  routing_note?: string
   created_by: string
   created_at_wib: string
 }
@@ -240,6 +241,48 @@ export interface FinOpsSummary {
   total_spent_usd: number | string
   by_model: Record<string, { calls: number; tokens: number; spent_usd: number }>
   zero_cost_share_pct: number | string
+}
+
+export interface FinOpsPolicy {
+  tenant_id: string
+  daily_budget_usd: number
+  monthly_budget_usd: number
+  daily_token_limit: number
+  warn_pct: number
+  critical_pct: number
+  ollama_fallback_enabled: boolean
+  ollama_fallback_model: string
+  updated_by: string
+  updated_at_wib: string
+}
+
+export interface FinOpsUsageStatus {
+  policy: FinOpsPolicy
+  daily_spent_usd: number
+  monthly_spent_usd: number
+  daily_tokens_used: number
+  daily_pct: number
+  monthly_pct: number
+  token_pct: number
+  max_pct: number
+  status: 'ok' | 'warning' | 'critical' | 'exceeded'
+}
+
+export interface WebhookSecretRotate {
+  source_id: string
+  webhook_secret: string
+  signature_header: string
+  timestamp_header: string
+  algorithm: string
+  note: string
+}
+
+export interface SourceHealthItem {
+  id: string
+  name: string
+  kind: string
+  enabled: boolean
+  health_state: string
 }
 
 export interface EvalScenario {

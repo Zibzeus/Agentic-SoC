@@ -78,8 +78,8 @@ services:
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner}
       MCP_STDIO_ENABLED: ${MCP_STDIO_ENABLED:-false}
       MCP_STDIO_ALLOWED_COMMANDS: ${MCP_STDIO_ALLOWED_COMMANDS:-python3,uvx}
-      RASTROSOC_BASE_URL: ${RASTROSOC_BASE_URL:-}
-      RASTROSOC_API_TOKEN: ${RASTROSOC_API_TOKEN:-}
+      SIEM_BASE_URL: ${SIEM_BASE_URL:-}
+      SIEM_API_TOKEN: ${SIEM_API_TOKEN:-}
     ports:
       - "127.0.0.1:7102:7102"
     healthcheck:
@@ -128,8 +128,8 @@ services:
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS512}
       JWT_ALLOW_LEGACY_HS256: ${JWT_ALLOW_LEGACY_HS256:-true}
       CONTAINMENT_DRY_RUN: ${CONTAINMENT_DRY_RUN:-true}
-      RASTROSOC_BASE_URL: ${RASTROSOC_BASE_URL:-}
-      RASTROSOC_API_TOKEN: ${RASTROSOC_API_TOKEN:-}
+      SIEM_BASE_URL: ${SIEM_BASE_URL:-}
+      SIEM_API_TOKEN: ${SIEM_API_TOKEN:-}
     volumes:
       - pqc_keys:/var/lib/agentic-soc/pqc-keys
     ports:

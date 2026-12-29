@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     case_id TEXT REFERENCES cases(id) ON DELETE SET NULL,
     run_id TEXT REFERENCES workflow_runs(id) ON DELETE SET NULL,
     action_type TEXT NOT NULL,
-    target_connector TEXT NOT NULL DEFAULT 'rastrosoc',
+    target_connector TEXT NOT NULL DEFAULT 'generic_siem',
     parameters_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     destructive BOOLEAN NOT NULL DEFAULT FALSE,
     required_approvals INTEGER NOT NULL DEFAULT 1,

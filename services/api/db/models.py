@@ -134,7 +134,7 @@ class ApprovalModel(Base):
         String(64), ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True
     )
     action_type: Mapped[str] = mapped_column(String(120))
-    target_connector: Mapped[str] = mapped_column(String(80), default="rastrosoc")
+    target_connector: Mapped[str] = mapped_column(String(80), default="generic_siem")
     parameters_json: Mapped[dict] = mapped_column(JSON, default=dict)
     destructive: Mapped[bool] = mapped_column(Boolean, default=False)
     required_approvals: Mapped[int] = mapped_column(Integer, default=1)
@@ -229,6 +229,7 @@ class DeepHuntModel(Base):
     what_this_checks_json: Mapped[list] = mapped_column(JSON, default=list)
     what_it_cannot_see_json: Mapped[list] = mapped_column(JSON, default=list)
     rounds_json: Mapped[list] = mapped_column(JSON, default=list)
+    routing_note: Mapped[str] = mapped_column(String(200), default="")
     created_by: Mapped[str] = mapped_column(String(120), default="analyst")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -289,5 +290,20 @@ class AIProviderConfigModel(Base):
     default_model: Mapped[str] = mapped_column(String(160), default="ollama/qwen2.5:7b")
     tier_models_json: Mapped[dict] = mapped_column(JSON, default=dict)
     providers_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class FinOpsPolicyModel(Base):
+    __tablename__ = "finops_policies"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default="default-soc")
+    daily_budget_usd: Mapped[float] = mapped_column(Float, default=5.0)
+    monthly_budget_usd: Mapped[float] = mapped_column(Float, default=100.0)
+    daily_token_limit: Mapped[int] = mapped_column(Integer, default=200000)
+    warn_pct: Mapped[int] = mapped_column(Integer, default=70)
+    critical_pct: Mapped[int] = mapped_column(Integer, default=90)
+    ollama_fallback_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    ollama_fallback_model: Mapped[str] = mapped_column(String(160), default="ollama/llama3.1:8b")
     updated_by: Mapped[str] = mapped_column(String(120), default="system")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

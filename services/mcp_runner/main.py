@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from packages.shared.config import is_production, validate_runtime_env
 from packages.shared.definitions import wrap_untrusted_tool_result
-from services.connectors.rastrosoc import RastroSocConnector
+from services.connectors.siem_generic import GenericSiemConnector
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MCP_CONFIG_PATH = REPO_ROOT / "mcp-config.json"
@@ -401,26 +401,26 @@ async def call_tool(req: ToolCallRequest) -> dict[str, Any]:
     if not server.get("enabled"):
         raise HTTPException(status_code=403, detail=f"MCP server '{req.server}' is disabled.")
 
-    if req.server == "rastrosoc":
-        base_url = os.getenv(server.get("baseUrlEnv", "RASTROSOC_BASE_URL"), "")
-        token = os.getenv(server.get("tokenEnv", "RASTROSOC_API_TOKEN"), "") or None
+    if req.server == "siem-generic":
+        base_url = os.getenv(server.get("baseUrlEnv", "SIEM_BASE_URL"), "")
+        token = os.getenv(server.get("tokenEnv", "SIEM_API_TOKEN"), "") or None
         if base_url:
             _assert_egress_allowed(base_url)
-        conn = RastroSocConnector(base_url=base_url, api_token=token)
-        if req.tool in {"rastrosoc_search_alerts", "rastrosoc_get_advisories"}:
+        conn = GenericSiemConnector(base_url=base_url, api_token=token)
+        if req.tool in {"siem_search_alerts", "siem_get_incidents"}:
             if not base_url:
                 result: dict[str, Any] = {
                     "status": "not_configured",
                     "items": [],
-                    "note": "RASTROSOC_BASE_URL not set.",
+                    "note": "SIEM_BASE_URL not set.",
                 }
             else:
-                items = await conn.pull_findings(source_id="rastrosoc")
+                items = await conn.pull_findings(source_id="siem-generic")
                 result = {"items": [i.model_dump(mode="json") for i in items[:50]]}
-        elif req.tool == "rastrosoc_get_edr_agents":
-            result = {"agents": await conn.list_edr_agents()}
+        elif req.tool == "siem_get_agents":
+            result = {"agents": await conn.list_agents()}
         else:
-            raise HTTPException(status_code=400, detail=f"Unsupported rastrosoc tool '{req.tool}'.")
+            raise HTTPException(status_code=400, detail=f"Unsupported siem-generic tool '{req.tool}'.")
     elif req.server == "threat-intel-local":
         api_url = os.getenv("AGENTIC_API_URL", "http://127.0.0.1:7101").rstrip("/")
         _assert_egress_allowed(api_url)

@@ -34,7 +34,7 @@ function yPos(i: number, n: number, h: number, pad: number): number {
 }
 
 function iconForKind(kind: string): IconName {
-  if (kind === 'rastrosoc') return 'shield'
+  if (kind === 'generic_siem') return 'shield'
   if (kind === 'wazuh') return 'bolt'
   if (kind === 'elastic') return 'search'
   return 'database'
@@ -53,7 +53,7 @@ export default function FlowDiagram({ sources, outcomes, onConnectClick }: FlowD
     sources.length > 0
       ? sources.slice(0, 5)
       : [
-          { id: 'slot-1', label: 'Connect RastroSOC', kind: 'rastrosoc', count: 0, healthy: false },
+          { id: 'slot-1', label: 'Connect SIEM / Webhook', kind: 'generic_siem', count: 0, healthy: false },
           { id: 'slot-2', label: 'Connect Webhook / SIEM', kind: 'webhook', count: 0, healthy: false },
           { id: 'slot-3', label: 'Threat Intel / KEV', kind: 'ti', count: 0, healthy: false }
         ]

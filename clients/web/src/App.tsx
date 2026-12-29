@@ -87,6 +87,7 @@ export default function App() {
     else if (ev.event_type === 'approval.updated') notify('Approval queue updated.')
     else if (ev.event_type === 'case.updated') notify('Case updated.')
     else if (ev.event_type === 'hunt.completed') notify('Deep hunt completed.')
+    else if (ev.event_type === 'finops.budget_warning') notify('FinOps budget threshold warning triggered.')
     else if (ev.event_type === 'ti.resweep') notify('Threat intel re-sweep updated.')
   }, [notify])
 
@@ -204,7 +205,7 @@ export default function App() {
         {liveMsg}
       </div>
 
-      {/* Collapsible Left Navigation Sidebar (Vigil + RastroSOC) */}
+      {/* Collapsible Left Navigation Sidebar */}
       <aside className={`vg-sidebar${collapsed ? ' collapsed' : ''}${mobileNavOpen ? ' mobile-open' : ''}`} aria-label="Sidebar">
         <div className="vg-brand">
           <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>

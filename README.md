@@ -1,61 +1,213 @@
 # Agentic-Soc
 
-**Standalone, SIEM-agnostic, AGPL-3.0 open-source Agentic SOC Platform** synthesizing the strongest patterns from **RastroSOC**, **Vigil SOC**, **AiSOC**, **Wazuh-Autopilot**, and **Tracecat**.
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
+[![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-- **License:** [AGPL-3.0](LICENSE) — see [NOTICE.md](NOTICE.md) for full open-source attribution.
-- **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
-- **Timezone Default:** **WIB (`Asia/Jakarta`, UTC+7)**
-- **Honesty Policy:** Unavailable metrics strictly report **`Not recorded`** (zero fabricated data).
+**Agentic-Soc** is a standalone, **100% SIEM-agnostic**, open-source Agentic SOC Control Plane and Reasoning Engine. It decouples autonomous alert triage, epistemic investigation, 4-Eyes containment governance, FinOps LLM routing, and post-quantum-ready forensic provenance from any specific SIEM, EDR, or data lake.
 
-## Key Phase 1 Capabilities
+Connect **any** telemetry source—**OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, or **Generic JSON**—via authenticated REST pull or HMAC-SHA256 webhooks with zero vendor lock-in.
 
-1. **Federation & Source Health Judge** — First-class connector for **RastroSOC (`/home/aiadmin/SIEM`)** plus generic webhooks, health state machine (`healthy` / `failing_once` / `unhealthy` / `no_attempt_yet` / `switched_off`), and Install Readiness checks.
-2. **Alert Fusion & Human-First Device Triage** — Groups findings by device/IP with a **7-stage Kill Chain** bar, entity risk rollup, and 5 analyst buckets (`recommended`, `needs_look`, `watching`, `not_a_concern`, `investigating`).
-3. **Declarative `WORKFLOW.md` & YAML Agent Manifests** — Editable L1–L3 specialist agents wrapped with `<agentic_soc:tool_result>` prompt-injection delimiters.
-4. **MCP Hub (Outbound + Frozen Inbound `/mcp`)** — Supervised `mcp-runner` for RastroSOC & Threat Intel slices, plus a JSON-RPC 2.0 `/mcp` server pinned in `tools/mcp/frozen_tools.snapshot.json`.
-5. **Epistemic Investigation Workspace** — Structured hypotheses, falsification criteria, claim verification, and explicit `Would Settle It` missing-evidence panels.
-6. **Hybrid Tiered Autonomy, 4-Eyes HITL & SHA-256 Hash-Chained Ledger** — Automated systems can only *demote* autonomy; destructive actions require **2 distinct approvers**; every event is hash-chained and tamper-verifiable.
-7. **System of Learning (`pgvector`) & Retrospective TI Re-Sweep** — Recalls past verdicts via vector similarity and automatically sweeps historical findings whenever a new IOC or CISA KEV entry is added.
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["Any SIEM / EDR / Telemetry Source"]
+        OCSF["OCSF Events"]
+        ECS["Elastic ECS"]
+        WZ["Wazuh Alerts"]
+        SPL["Splunk HEC"]
+        GEN["Generic REST / JSON"]
+    end
+
+    subgraph Control["Agentic-Soc Control Plane (Python 3.12)"]
+        ING["Multi-Format Ingest Hub<br/>HMAC-SHA256 + Anti-Replay"]
+        API["FastAPI Control Plane<br/>RBAC · TOTP 2FA · HS512 JWT"]
+        GOV["4-Eyes Approval Gate &<br/>Hash-Chained Ledger (ML-DSA-65)"]
+        FIN["FinOps Budget Policy &<br/>Ollama Auto-Fallback"]
+        MCP["Inbound Frozen /mcp<br/>& Sandboxed mcp-runner"]
+    end
+
+    subgraph Data["Data & Messaging"]
+        PG["PostgreSQL + pgvector<br/>17/17 RLS Tables"]
+        NATS["NATS JetStream<br/>Live SSE Telemetry"]
+        BF["Bifrost LLM Gateway<br/>Ollama / Cloud Providers"]
+    end
+
+    subgraph UI["Operator Console (clients/web)"]
+        WEB["React + Vite + Tailwind<br/>Apple HIG · Dark & Light"]
+    end
+
+    Sources -->|HMAC-SHA256 / REST| ING --> API
+    API <--> PG
+    API <--> NATS
+    API <--> GOV
+    API <--> FIN --> BF
+    API <--> MCP
+    NATS -->|SSE Bearer Stream| WEB
+    API -->|HTTPS / REST| WEB
+```
+
+---
+
+## Key Capabilities
+
+| Capability | Details |
+|---|---|
+| **SIEM-Agnostic Multi-Format Ingest** | Auto-detects & normalizes **OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, and **Generic JSON** via `POST /api/v1/ingest/webhook/{source_id}` (dual-mode HMAC-SHA256 + ±300s anti-replay or analyst/admin JWT Test Ingest). |
+| **Epistemic Investigation Briefs** | Competing hypotheses with falsification criteria, claim-by-claim evidence verification, explicit *Would Settle It* & *What It Cannot See* blind spots, and zero-fabrication (`Not recorded`) verdicts. |
+| **4-Eyes Containment & Ledger** | Strict separation of duties (proposer cannot self-approve, even as `admin`), quorum-based idempotent containment dispatch (`CONTAINMENT_DRY_RUN=true` default safe), and tamper-evident SHA-256 hash-chained decision ledger. |
+| **Live Telemetry Streaming (SSE)** | Tenant-scoped NATS JetStream SSE (`GET /api/v1/stream/events`) with `Authorization: Bearer` header, exponential backoff, `AbortController` cleanup, unbuffered Nginx proxy, and 20s heartbeats. |
+| **MCP Hub (Outbound + Frozen `/mcp`)** | Outbound HTTP JSON-RPC 2.0 & sandboxed stdio (`MCP_STDIO_ENABLED=false` default) with SSRF egress allowlist and circuit breakers, plus frozen inbound `/mcp` contract in `tools/mcp/frozen_tools.snapshot.json`. |
+| **Bounded Deep Hunt & FinOps** | Hard `max_rounds`, `max_tokens`, and `$` budget caps per hunt, tenant daily/monthly quotas with 70%/90% SSE warnings, and **automatic fallback to local Ollama ($0)** at 100% (or fail-closed HTTP `429` if unavailable/disabled). |
+| **Enterprise Identity & RLS** | RBAC (`admin`, `containment_approver`, `tier2_analyst`, `tier1_analyst`, `readonly`), full user lifecycle management, encrypted TOTP 2FA, and PostgreSQL **Row-Level Security (`FORCE ROW LEVEL SECURITY`) on 17/17 tenant tables**. |
+| **3-Layer Forensic Bundle Export** | One-click JSON bundle (UTC ISO-8601), executive Markdown report (WIB / `UTC+7`), browser `@media print` CSS, and offline verification CLI (`tools/verify_bundle.py`). |
+| **System of Learning & TI Re-Sweep** | Verdict memory upsert/supersede per `(tenant_id, case_id)` in `pgvector` and retrospective Threat Intel / CISA KEV re-sweep over historical findings. |
+
+---
+
+## Post-Quantum Cryptography (CBOM)
+
+Agentic-Soc runs on **OpenSSL 3.5+** inside the container stack (`agentic-soc-api-1`) to provide NIST-standardized post-quantum readiness:
+
+| Layer | Standard / Algorithm | Implementation |
+|---|---|---|
+| **Secrets-at-Rest Envelope** | **ML-KEM-768 (FIPS 203)** + HKDF-SHA-512 + AES-256-GCM + tenant AAD | `enc:v2-pq` in [packages/shared/crypto.py](packages/shared/crypto.py) (backward-compatible with `enc:v1`) |
+| **Forensic Bundle Signatures** | **ML-DSA-65 (FIPS 204)** | Layer 3 signature in case exports verified offline by [tools/verify_bundle.py](tools/verify_bundle.py) |
+| **Bundle Digests** | **Canonical `SHA-256` + `SHA3-512`** | Layer 1 payload integrity + Layer 2 ledger hash-chain verification |
+| **TLS 1.3 Hybrid Profile** | **`X25519MLKEM768`** | Optional Nginx TLS profile in [infra/docker/nginx-pqc-tls.conf](infra/docker/nginx-pqc-tls.conf) |
+| **JWT Signing** | **`HS512`** | Default `JWT_ALGORITHM=HS512` (transition flag `JWT_ALLOW_LEGACY_HS256`) |
+| **CBOM Posture Endpoint** | `GET /api/v1/security/pqc-posture` | Live inspection in the **Security & Identity** console page |
+
+> Private PQC keys are auto-provisioned into the persistent Docker volume `pqc_keys` (`/var/lib/agentic-soc/pqc-keys`, `0700` dir / `0600` key files) and are never tracked in Git.
+
+---
 
 ## Quick Start (Docker Compose)
 
-All host ports bind strictly to `127.0.0.1` on non-colliding ports so Agentic-Soc can run side-by-side with RastroSOC and Vigil:
-
 ```bash
 cp .env.example .env
-docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build
+# Edit .env with strong random secrets (JWT_SECRET_KEY, SECRETS_MASTER_KEY,
+# AGENT_INTERNAL_TOKEN, POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD, BOOTSTRAP_SETUP_CODE).
+
+docker compose -f infra/docker/docker-compose.yml --env-file .env up -d --build
 ```
 
-| Service | Local URL |
-|---|---|
-| React Web Console | http://127.0.0.1:7100 |
-| FastAPI Control Plane | http://127.0.0.1:7101/docs |
-| Inbound MCP Server | http://127.0.0.1:7101/mcp |
-| Supervised MCP Runner | http://127.0.0.1:7102/health |
-| Bifrost LLM Gateway | http://127.0.0.1:7108 |
-| NATS Monitoring | http://127.0.0.1:8229 |
-| PostgreSQL 16 + `pgvector` | `127.0.0.1:5439` |
-
-## Connecting RastroSOC (`/home/aiadmin/SIEM`)
-
-In the console under **Sources & MCP**, add a source of kind `rastrosoc`:
-- `base_url`: e.g. `https://<rastrosoc-host>` (or `http://host.docker.internal:<port>` for local dev)
-- `api_token`: RastroSOC API/session token (never committed to Git)
-- Click **Sync Now** to pull advisories and correlated incidents into the Agentic-Soc triage pipeline.
-
-## Local Development & Verification
+Apply database migrations (if bringing up against an existing database):
 
 ```bash
-uv venv .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-
-# Lint & tests
-.venv/bin/ruff check packages/ services/ tests/
-.venv/bin/pytest -v
-
-# Frontend build
-cd clients/web && npm install && npm run build
-
-# Validate compose config
-docker compose --env-file .env.example -f infra/docker/docker-compose.yml config -q
+for f in infra/database/migrations/*.sql; do
+  docker exec -i agentic-soc-postgres-1 psql -U agentic_soc -d agentic_soc < "$f"
+done
 ```
+
+### Local Service Ports (`127.0.0.1` only)
+
+| Service | Host URL | Purpose |
+|---|---|---|
+| Web Console (`web`) | `http://127.0.0.1:7100` | React + Vite operator console & SSE proxy |
+| Control Plane API (`api`) | `http://127.0.0.1:7101` | FastAPI backend, `/mcp`, `/api/v1/*`, `/healthz` |
+| MCP Runner (`mcp-runner`) | `http://127.0.0.1:7102` | Isolated outbound HTTP/stdio MCP execution |
+| Bifrost LLM Gateway (`bifrost`) | `http://127.0.0.1:7108` | Multi-provider LLM router (Ollama / Cloud) |
+| PostgreSQL (`postgres`) | `127.0.0.1:5439` | Relational store + `pgvector` + 17 RLS tables |
+| NATS JetStream (`nats`) | `127.0.0.1:4229` (`8229` monitor) | Event bus & SSE fan-out |
+
+> **Security Note:** Never commit `.env`, `.local-admin-creds`, `pqc-keys/`, `*.key`, `*.pem`, or `*.pub`. Keep `CONTAINMENT_DRY_RUN=true` and `MCP_STDIO_ENABLED=false` unless explicitly enabling live execution.
+
+---
+
+## SIEM-Agnostic Webhook Ingest (HMAC-SHA256)
+
+1. In the console, navigate to **Sources & MCP → Webhook Ingest** (or call `POST /api/v1/sources/{source_id}/webhook-secret`).
+2. Rotate and copy the one-time HMAC-SHA256 secret (stored encrypted as `enc:v2-pq`).
+3. Send any supported format to `POST /api/v1/ingest/webhook/{source_id}` (auto-detected, or pass `?format=ocsf|ecs|wazuh|splunk|generic`).
+
+Signature formula: `sha256=HMAC_SHA256(secret, "<unix_ts>.<raw_json_body>")` with a ±300s `X-Webhook-Timestamp` anti-replay window.
+
+### OCSF Example
+```bash
+TS=$(date +%s)
+BODY='{"class_uid":2004,"category_uid":2,"severity_id":4,"uid":"ocsf-001","finding_info":{"title":"Suspicious PowerShell"},"device":{"hostname":"win-fin-04"},"src_endpoint":{"ip":"10.20.30.44"},"actor":{"user":{"name":"finance.user"}},"attacks":[{"technique":{"uid":"T1059.001"}}]}'
+SIG="sha256=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | awk '{print $2}')"
+curl -sS -X POST "http://127.0.0.1:7100/api/v1/ingest/webhook/src-generic" \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Timestamp: $TS" \
+  -H "X-Webhook-Signature: $SIG" \
+  -d "$BODY"
+```
+
+### Elastic ECS Example
+```bash
+TS=$(date +%s)
+BODY='{"ecs":{"version":"8.11.0"},"event":{"id":"ecs-001","severity":75},"rule":{"name":"LSASS Memory Read"},"host":{"name":"srv-app-02"},"source":{"ip":"10.20.40.15"},"user":{"name":"svc_deploy"},"threat":{"technique":{"id":["T1003.001"]}}}'
+SIG="sha256=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | awk '{print $2}')"
+curl -sS -X POST "http://127.0.0.1:7100/api/v1/ingest/webhook/src-generic" \
+  -H "Content-Type: application/json" -H "X-Webhook-Timestamp: $TS" -H "X-Webhook-Signature: $SIG" -d "$BODY"
+```
+
+### Wazuh Alert Example
+```bash
+TS=$(date +%s)
+BODY='{"id":"wz-001","agent":{"name":"lin-web-01","ip":"10.20.10.21"},"rule":{"id":"92051","level":12,"description":"Reverse shell detected","mitre":{"id":["T1059.004"]}},"data":{"srcip":"203.0.113.55","srcuser":"www-data"}}'
+SIG="sha256=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | awk '{print $2}')"
+curl -sS -X POST "http://127.0.0.1:7100/api/v1/ingest/webhook/src-generic" \
+  -H "Content-Type: application/json" -H "X-Webhook-Timestamp: $TS" -H "X-Webhook-Signature: $SIG" -d "$BODY"
+```
+
+### Splunk HEC / Notable Example
+```bash
+TS=$(date +%s)
+BODY='{"search_name":"Brute Force Success","sid":"spl-001","sourcetype":"splunk:notable","urgency":"high","event":{"dest":"idp-gw-01","src":"198.51.100.77","user":"admin.ops","mitre_techniques":["T1110.001"]}}'
+SIG="sha256=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | awk '{print $2}')"
+curl -sS -X POST "http://127.0.0.1:7100/api/v1/ingest/webhook/src-generic" \
+  -H "Content-Type: application/json" -H "X-Webhook-Timestamp: $TS" -H "X-Webhook-Signature: $SIG" -d "$BODY"
+```
+
+---
+
+## Offline 3-Layer Forensic Bundle Verification
+
+Export any case bundle as JSON from **Investigations → Export JSON** (or `GET /api/v1/cases/{case_id}/export?format=json`) and verify it completely offline:
+
+```bash
+python3 tools/verify_bundle.py case-bundle.json
+```
+
+Verification layers executed:
+1. **Layer 1 — Canonical Payload Digest:** Recomputes canonical `SHA-256` and `SHA3-512` over the payload (excluding signature/digest fields).
+2. **Layer 2 — Decision Ledger Chain:** Re-verifies `prev_hash -> entry_hash` sequentially across every audit ledger entry.
+3. **Layer 3 — Post-Quantum Signature:** Verifies the **ML-DSA-65 (FIPS 204)** signature using OpenSSL 3.5+.
+
+---
+
+## FinOps Tenant Budget Policy & Ollama Fallback
+
+Configure daily/monthly USD and daily token quotas per tenant under **AI Models → FinOps Tenant Budget Policy** (or `GET/PUT /api/v1/finops/policy`, `admin` role required for mutations):
+- **70% / 90% utilization:** Emits `finops.budget_warning` SSE alerts and records a ledger event.
+- **100% cap reached:** Automatically routes requests to local Ollama (`ollama_fallback_model`, `$0`) when enabled and reachable, tagging hunts with `budget_auto_fallback_ollama:<model>`. Fails closed with **HTTP `429`** if fallback is disabled or Ollama is unavailable.
+
+---
+
+## Verification & Quality Gates
+
+```bash
+ruff check .
+docker exec -e RUN_LIVE_INTEGRATION=1 agentic-soc-api-1 pytest -v
+cd clients/web && npm run build
+```
+
+---
+
+## Open-Source Attributions
+
+Agentic-Soc is licensed under **AGPL-3.0** and builds on patterns from the following open-source projects (full details in [NOTICE.md](NOTICE.md)):
+
+| Project | License | Adopted Concepts |
+|---|---|---|
+| **Vigil SOC** | Apache-2.0 | Declarative `WORKFLOW.md` & YAML agents, prompt-injection delimiters, Source Health state machine, Install Readiness, Autonomy Demotion invariant, Integrations/MCP Hub UX & 19 vendor logos, Bifrost gateway pattern. |
+| **AiSOC** | AGPL-3.0 | Entity-centric alert fusion, replayable decision ledger, retrospective Threat Intel / CISA KEV re-sweep. |
+| **Wazuh-Autopilot** | MIT | Tiered autonomy policies, air-gapped Ollama/cloud flexibility, structured agent evaluation design. |
+| **Tracecat** | AGPL-3.0 | Sandboxed playbook execution & workflow orchestration concepts. |

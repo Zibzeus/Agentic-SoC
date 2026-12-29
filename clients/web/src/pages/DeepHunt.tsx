@@ -239,7 +239,14 @@ export default function DeepHunt({ onNotify }: { onNotify?: (msg: string) => voi
                       <td data-label="Rounds">{h.rounds_completed}/{h.max_rounds}</td>
                       <td data-label="Tokens">{h.tokens_used}/{h.max_tokens}</td>
                       <td data-label="Spend / Cap" className="font-mono" style={{ fontSize: '0.75rem' }}>${h.spent_usd}/${h.budget_usd}</td>
-                      <td data-label="Stop Reason"><span className="vg-pill fair" style={{ fontFamily: 'var(--font-mono)' }}>{h.stop_reason}</span></td>
+                      <td data-label="Stop Reason">
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          <span className="vg-pill fair" style={{ fontFamily: 'var(--font-mono)' }}>{h.stop_reason}</span>
+                          {h.routing_note?.startsWith('budget_auto_fallback_ollama:') && (
+                            <span className="vg-pill poor" style={{ fontFamily: 'var(--font-mono)' }}>ollama-fallback</span>
+                          )}
+                        </div>
+                      </td>
                       <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>{h.created_at_wib}</td>
                     </tr>
                   ))}
