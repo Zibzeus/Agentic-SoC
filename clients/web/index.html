@@ -7,12 +7,12 @@
     <script>
       try {
         const saved = localStorage.getItem('color-scheme');
-        if (saved === 'light' || saved === 'dark') {
-          document.querySelector('meta[name="color-scheme"]').content = saved;
-        } else {
-          document.querySelector('meta[name="color-scheme"]').content = 'dark';
-        }
-      } catch {}
+        const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        const theme = saved === 'light' || saved === 'dark' ? saved : prefersLight ? 'light' : 'dark';
+        document.querySelector('meta[name="color-scheme"]').content = theme;
+      } catch (err) {
+        console.warn('Theme preference unavailable:', err);
+      }
     </script>
     <title>Mission Control | Agentic-Soc</title>
   </head>

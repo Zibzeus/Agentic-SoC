@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { apiFetch, DeepHuntItem, LedgerVerification, VerdictMatch } from '../api'
+import { apiFetch, DeepHuntItem, formatError, LedgerVerification, VerdictMatch } from '../api'
 import { Icon } from './Icons'
 
 interface CopilotMessage {
@@ -16,7 +16,7 @@ interface CopilotDrawerProps {
   onNavigate?: (tab: string) => void
 }
 
-export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
+export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDrawerProps) {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [messages, setMessages] = useState<CopilotMessage[]>([
@@ -46,7 +46,7 @@ export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
         meta: `${v.checked_entries} entries verified`
       })
     } catch (e) {
-      pushMsg({ role: 'assistant', title: 'Error', body: String(e) })
+      pushMsg({ role: 'assistant', title: 'Error', body: formatError(e) })
     } finally {
       setBusy(false)
     }
@@ -94,7 +94,7 @@ export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
         })
       }
     } catch (err) {
-      pushMsg({ role: 'assistant', title: 'Request failed', body: String(err) })
+      pushMsg({ role: 'assistant', title: 'Request failed', body: formatError(err) })
     } finally {
       setBusy(false)
     }
@@ -116,8 +116,8 @@ export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
           <span style={{ color: 'var(--ac)', display: 'inline-flex' }}>
             <Icon name="sparkle" size={16} />
           </span>
-          <strong style={{ fontSize: '13.5px' }}>Ask Agentic-Soc</strong>
-          <span className="vg-pill ac" style={{ fontSize: '10px' }}>Copilot</span>
+          <strong style={{ fontSize: '0.875rem' }}>Ask Agentic-Soc</strong>
+          <span className="vg-pill ac" style={{ fontSize: '0.6875rem' }}>Copilot</span>
         </div>
         <button
           type="button"
@@ -131,18 +131,28 @@ export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
       </div>
 
       <div style={{ padding: '10px 12px', display: 'flex', gap: '6px', borderBottom: '1px solid var(--ln0)', flexWrap: 'wrap' }}>
-        <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} disabled={busy} onClick={verifyLedger}>
+        <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '0.6875rem' }} disabled={busy} onClick={verifyLedger}>
           <Icon name="lock" size={12} /> Verify Ledger
         </button>
         <button
           type="button"
           className="vg-btn"
-          style={{ minHeight: '26px', fontSize: '11px' }}
+          style={{ minHeight: '26px', fontSize: '0.6875rem' }}
           disabled={busy}
           onClick={() => setInput('hunt PowerShell LSASS lateral')}
         >
           <Icon name="hunt" size={12} /> Draft Deep Hunt
         </button>
+        {onNavigate && (
+          <button
+            type="button"
+            className="vg-btn"
+            style={{ minHeight: '26px', fontSize: '0.6875rem' }}
+            onClick={() => onNavigate('cases')}
+          >
+            <Icon name="cases" size={12} /> Cases
+          </button>
+        )}
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -155,14 +165,14 @@ export default function CopilotDrawer({ open, onClose }: CopilotDrawerProps) {
               border: `1px solid ${m.role === 'user' ? 'var(--ac-ln)' : 'var(--ln1)'}`,
               background: m.role === 'user' ? 'var(--ac-bg)' : 'var(--bg2)',
               whiteSpace: 'pre-wrap',
-              fontSize: '12.5px'
+              fontSize: '0.8125rem'
             }}
           >
-            <div style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', color: m.role === 'user' ? 'var(--ac)' : 'var(--tx2)', marginBottom: '4px' }}>
+            <div style={{ fontSize: '0.6875rem', fontWeight: 700, textTransform: 'uppercase', color: m.role === 'user' ? 'var(--ac)' : 'var(--tx2)', marginBottom: '4px' }}>
               {m.title}
             </div>
             <div style={{ color: 'var(--tx0)' }}>{m.body}</div>
-            {m.meta && <div style={{ marginTop: '6px', fontSize: '10.5px', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>{m.meta}</div>}
+            {m.meta && <div style={{ marginTop: '6px', fontSize: '0.6875rem', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>{m.meta}</div>}
           </div>
         ))}
       </div>

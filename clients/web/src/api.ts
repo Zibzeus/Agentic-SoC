@@ -9,6 +9,10 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem('agentic_soc_token')
 }
 
+export function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : `${err}`
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken()
   const headers: Record<string, string> = {
@@ -21,6 +25,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const text = await res.text()
     throw new Error(`${res.status}: ${text}`)
   }
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 

@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   apiFetch,
   ApprovalItem,
   CaseItem,
   Finding,
   FinOpsSummary,
+  formatError,
   InstallReadiness,
   LedgerVerification,
   ResweepMatch,
@@ -13,6 +14,7 @@ import {
 import AlertRail from '../components/AlertRail'
 import FlowDiagram from '../components/FlowDiagram'
 import { Icon } from '../components/Icons'
+import { LoadingSkeleton, StatusBanner } from '../components/UiStates'
 import type { Tab } from '../App'
 
 interface AgentDef {
@@ -33,9 +35,12 @@ export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab)
   const [agents, setAgents] = useState<AgentDef[]>([])
   const [ledger, setLedger] = useState<LedgerVerification | null>(null)
   const [resweepHits, setResweepHits] = useState<ResweepMatch[]>([])
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true)
+    setError('')
     Promise.all([
       apiFetch<InstallReadiness>('/api/v1/install-readiness'),
       apiFetch<SourceHealth[]>('/api/v1/sources'),
@@ -58,8 +63,13 @@ export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab)
         setLedger(lv)
         setResweepHits(hits)
       })
-      .catch((e) => setError(String(e)))
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
   }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
 
   const recommendedCount = findings.filter((f) => f.risk_score >= 80 && !f.case_id).length
   const spendLabel =
@@ -71,10 +81,8 @@ export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab)
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-            Mission Control
-          </h1>
-          <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          <h1 className="vg-page-title">Mission Control</h1>
+          <p className="vg-page-sub">
             Live autonomous pipeline overview · WIB (Asia/Jakarta) · Unmeasured metrics report Not recorded.
           </p>
         </div>
@@ -86,138 +94,134 @@ export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab)
             </span>
           )}
           <span className={`vg-pill ${readiness?.ready ? 'good' : 'fair'}`}>
-            {readiness?.ready ? 'Stack READY' : 'Setup Incomplete'}
+            {readiness?.ready ? '● Stack READY' : '▲ Setup Incomplete'}
           </span>
         </div>
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
+      {error && <StatusBanner tone="error" message={error} onRetry={load} />}
+
+      {loading && !readiness ? (
+        <LoadingSkeleton label="Loading Mission Control telemetry…" cards={3} rows={3} />
+      ) : (
+        <>
+          <FlowDiagram
+            sources={sources.map((s) => ({
+              id: s.id,
+              label: s.name,
+              kind: s.kind,
+              count: findings.filter((f) => f.source_id === s.id).length,
+              healthy: s.health_state !== 'unhealthy' && s.enabled
+            }))}
+            outcomes={[
+              {
+                key: 'recommended',
+                label: 'Recommended Triage',
+                count: recommendedCount,
+                color: 'var(--sev-high)',
+                sub: 'High-risk waiting review',
+                onClick: () => onNavigate?.('triage')
+              },
+              {
+                key: 'cases',
+                label: 'Investigating Cases',
+                count: cases.length,
+                color: 'var(--ac)',
+                sub: 'Epistemic brief workspaces',
+                onClick: () => onNavigate?.('cases')
+              },
+              {
+                key: 'approvals',
+                label: 'Needs You (4-Eyes)',
+                count: approvals.length,
+                color: 'var(--poor)',
+                sub: 'Waiting HITL sign-off',
+                onClick: () => onNavigate?.('approvals')
+              },
+              {
+                key: 'resweep',
+                label: 'TI Re-Sweep Hits',
+                count: resweepHits.length,
+                color: 'var(--vio)',
+                sub: 'Retrospective IOC matches',
+                onClick: () => onNavigate?.('learning')
+              }
+            ]}
+            onConnectClick={() => onNavigate?.('sources')}
+          />
+
+          <div className="vg-stat-strip">
+            <StatCell label="Pending Approvals" value={approvals.length} sub="4-Eyes HITL Queue" tone={approvals.length > 0 ? 'var(--poor)' : 'var(--good)'} />
+            <StatCell label="Active Cases" value={cases.length} sub="Epistemic Briefs" tone="var(--ac)" />
+            <StatCell label="Ingested Findings" value={findings.length} sub="Multi-stage correlated" tone="var(--sev-high)" />
+            <StatCell label="LLM Spend (Measured)" value={spendLabel} sub={finops ? `${finops.total_tokens} tokens` : 'FinOps Ledger'} tone="var(--good)" />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="lg:col-span-2" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <section className="vg-card" style={{ padding: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <h2 className="vg-section-title">Specialist Agent Fleet ({agents.length})</h2>
+                  <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => onNavigate?.('workflows')}>
+                    View WORKFLOW.md
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+                  {agents.map((ag) => (
+                    <article key={ag.id} className="vg-panel" style={{ padding: '12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, fontSize: '0.8125rem', color: 'var(--tx0)' }}>
+                          <span style={{ color: 'var(--ac)', display: 'inline-flex' }}><Icon name="bot" size={14} /></span>
+                          {ag.id}
+                        </span>
+                        <span className="vg-pill teal">{ag.tier}</span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--tx2)', lineHeight: 1.45 }}>{ag.description}</p>
+                      <div style={{ marginTop: '7px', fontSize: '0.6875rem', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>
+                        cap: {ag.autonomy_cap}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              {readiness && (
+                <section className="vg-card" style={{ padding: '16px' }}>
+                  <h2 className="vg-section-title" style={{ marginBottom: '10px' }}>
+                    System Health &amp; Install Readiness
+                  </h2>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
+                    {Object.entries(readiness.checks).map(([k, v]) => (
+                      <div key={k} className="vg-panel" style={{ padding: '10px 11px', fontSize: '0.75rem' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--tx3)', fontSize: '0.6875rem' }}>{k}</div>
+                        <div style={{ marginTop: '3px', fontWeight: 600, color: v.ok ? 'var(--good)' : 'var(--fair)' }}>
+                          {v.ok ? '● ' : '▲ '}
+                          {v.detail}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+
+            <AlertRail findings={findings} onOpenTriage={() => onNavigate?.('triage')} />
+          </div>
+        </>
       )}
-
-      {/* Vigil Animated SVG Pipeline Flow */}
-      <FlowDiagram
-        sources={sources.map((s) => ({
-          id: s.id,
-          label: s.name,
-          kind: s.kind,
-          count: findings.filter((f) => f.source_id === s.id).length,
-          healthy: s.health_state !== 'unhealthy' && s.enabled
-        }))}
-        outcomes={[
-          {
-            key: 'recommended',
-            label: 'Recommended Triage',
-            count: recommendedCount,
-            color: 'var(--sev-high)',
-            sub: 'High-risk waiting human review',
-            onClick: () => onNavigate?.('triage')
-          },
-          {
-            key: 'cases',
-            label: 'Investigating Cases',
-            count: cases.length,
-            color: 'var(--ac)',
-            sub: 'Epistemic brief workspaces',
-            onClick: () => onNavigate?.('cases')
-          },
-          {
-            key: 'approvals',
-            label: 'Needs You (4-Eyes)',
-            count: approvals.length,
-            color: 'var(--poor)',
-            sub: 'Waiting HITL sign-off',
-            onClick: () => onNavigate?.('approvals')
-          },
-          {
-            key: 'resweep',
-            label: 'TI Re-Sweep Hits',
-            count: resweepHits.length,
-            color: 'var(--vio)',
-            sub: 'Retrospective IOC matches',
-            onClick: () => onNavigate?.('learning')
-          }
-        ]}
-        onConnectClick={() => onNavigate?.('sources')}
-      />
-
-      {/* Metric KPI Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
-        <KpiCard label="Pending Approvals" value={approvals.length} sub="4-Eyes HITL Queue" color="var(--poor)" />
-        <KpiCard label="Active Cases" value={cases.length} sub="Epistemic Briefs" color="var(--ac)" />
-        <KpiCard label="Ingested Findings" value={findings.length} sub="Multi-stage correlated" color="var(--sev-high)" />
-        <KpiCard label="LLM Spend (Measured)" value={spendLabel} sub={finops ? `${finops.total_tokens} tokens` : 'FinOps Ledger'} color="var(--good)" />
-      </div>
-
-      {/* Main Split: Agent Cards + Readiness | Live Alert Rail */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <section className="vg-card" style={{ padding: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h2 style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: 'var(--tx0)' }}>
-                Specialist Agent Fleet ({agents.length})
-              </h2>
-              <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} onClick={() => onNavigate?.('workflows')}>
-                View WORKFLOW.md
-              </button>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-              {agents.map((ag) => (
-                <article key={ag.id} className="vg-panel" style={{ padding: '11px 12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, fontSize: '12.5px', color: 'var(--tx0)' }}>
-                      <span style={{ color: 'var(--ac)', display: 'inline-flex' }}><Icon name="bot" size={14} /></span>
-                      {ag.id}
-                    </span>
-                    <span className="vg-pill teal" style={{ fontSize: '10px' }}>{ag.tier}</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--tx2)', lineHeight: 1.4 }}>{ag.description}</p>
-                  <div style={{ marginTop: '7px', fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>
-                    cap: {ag.autonomy_cap}
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-
-          {readiness && (
-            <section className="vg-card" style={{ padding: '16px' }}>
-              <h2 style={{ margin: '0 0 10px', fontSize: '13.5px', fontWeight: 700, color: 'var(--tx0)' }}>
-                System Health &amp; Install Readiness
-              </h2>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-                {Object.entries(readiness.checks).map(([k, v]) => (
-                  <div key={k} className="vg-panel" style={{ padding: '9px 10px', fontSize: '11.5px' }}>
-                    <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--tx3)', fontSize: '10.5px' }}>{k}</div>
-                    <div style={{ marginTop: '3px', fontWeight: 600, color: v.ok ? 'var(--good)' : 'var(--fair)' }}>
-                      {v.ok ? '● ' : '▲ '}
-                      {v.detail}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-
-        <AlertRail findings={findings} onOpenTriage={() => onNavigate?.('triage')} />
-      </div>
     </div>
   )
 }
 
-function KpiCard({ label, value, sub, color }: { label: string; value: string | number; sub: string; color: string }) {
+function StatCell({ label, value, sub, tone }: { label: string; value: string | number; sub: string; tone: string }) {
   return (
-    <div className="vg-card" style={{ padding: '14px 16px', borderTop: `2px solid ${color}` }}>
-      <div style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--tx2)' }}>
+    <div className="vg-stat-cell">
+      <div className="vg-stat-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <span aria-hidden="true" style={{ width: '6px', height: '6px', borderRadius: '999px', background: tone }} />
         {label}
       </div>
-      <div style={{ marginTop: '4px', fontSize: '24px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
-        {value}
-      </div>
-      <div style={{ marginTop: '2px', fontSize: '11px', color: 'var(--tx3)' }}>{sub}</div>
+      <div className="vg-stat-value">{value}</div>
+      <div className="vg-stat-sub">{sub}</div>
     </div>
   )
 }

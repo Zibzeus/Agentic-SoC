@@ -7,6 +7,8 @@ import ipaddress
 import json
 import os
 import socket
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -116,12 +118,13 @@ class ToolCallRequest(BaseModel):
     arguments: dict[str, Any] = {}
 
 
-app = FastAPI(title="Agentic-Soc Supervised MCP Runner", version="0.1.0")
-
-
-@app.on_event("startup")
-async def _startup_check() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     validate_runtime_env("mcp-runner")
+    yield
+
+
+app = FastAPI(title="Agentic-Soc Supervised MCP Runner", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/health")

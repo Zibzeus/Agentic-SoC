@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
-import { AIProviderConfig, apiFetch, FinOpsSummary } from '../api'
+import React, { useCallback, useEffect, useState } from 'react'
+import { AIProviderConfig, apiFetch, FinOpsSummary, formatError } from '../api'
+import { LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 const MODEL_OPTIONS = [
   'ollama/qwen2.5:7b',
@@ -14,21 +15,33 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
   const [cfg, setCfg] = useState<AIProviderConfig | null>(null)
   const [finops, setFinops] = useState<FinOpsSummary | null>(null)
   const [keysDraft, setKeysDraft] = useState<Record<string, string>>({})
+  const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    apiFetch<AIProviderConfig>('/api/v1/ai/providers').then(setCfg).catch((e) => setError(String(e)))
-    apiFetch<FinOpsSummary>('/api/v1/finops/summary').then(setFinops).catch(() => {})
+  const load = useCallback(() => {
+    setLoading(true)
+    setError('')
+    Promise.all([
+      apiFetch<AIProviderConfig>('/api/v1/ai/providers'),
+      apiFetch<FinOpsSummary>('/api/v1/finops/summary')
+    ])
+      .then(([c, fo]) => {
+        setCfg(c)
+        setFinops(fo)
+      })
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
   }, [])
 
-  if (!cfg) {
-    return <div className="vg-card" style={{ padding: '24px', color: 'var(--tx2)' }}>Loading AI provider configuration…</div>
-  }
+  useEffect(() => {
+    load()
+  }, [load])
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!cfg) return
     setError('')
     setBusy(true)
     try {
@@ -54,23 +67,31 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
       setMsg(note)
       onNotify?.(note)
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(false)
     }
   }
+
+  if (loading && !cfg) {
+    return <LoadingSkeleton label="Loading AI provider configuration…" cards={2} rows={3} />
+  }
+
+  if (error && !cfg) {
+    return <StatusBanner tone="error" message={error} onRetry={load} />
+  }
+
+  if (!cfg) return null
 
   return (
     <form onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-              AI Models &amp; Providers (Bifrost)
-            </h1>
-            <span className="vg-pill ac" style={{ fontSize: '10px' }}>Bifrost + Vigil Pattern · Apache-2.0</span>
+            <h1 className="vg-page-title">AI Models &amp; Providers (Bifrost)</h1>
+            <span className="vg-pill">Bifrost + Vigil Pattern · Apache-2.0</span>
           </div>
-          <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          <p className="vg-page-sub">
             Configure Ollama air-gapped or cloud API keys and route each agent tier to the right model.
           </p>
         </div>
@@ -79,24 +100,15 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
         </button>
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
-      )}
-      {msg && (
-        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
-          {msg}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} onRetry={load} />}
+      {msg && <StatusBanner tone="success" message={msg} />}
 
-      {/* Per-Tier Routing */}
       <section className="vg-card" style={{ padding: '16px 18px' }}>
-        <h2 style={{ margin: '0 0 12px', fontSize: '14px', fontWeight: 700, color: 'var(--tx0)' }}>Per-Tier Model Routing (FinOps)</h2>
+        <h2 className="vg-section-title" style={{ marginBottom: '12px' }}>Per-Tier Model Routing (FinOps)</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
           {Object.entries(cfg.tier_models).map(([tier, modelVal]) => (
             <div key={tier}>
-              <label htmlFor={`tier-${tier}`} style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--tx2)', marginBottom: '4px' }}>
+              <label htmlFor={`tier-${tier}`} style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--tx2)', marginBottom: '4px' }}>
                 {tier} Agent Tier
               </label>
               <select
@@ -112,13 +124,12 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
         </div>
       </section>
 
-      {/* Providers Grid */}
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '12px' }}>
         {Object.entries(cfg.providers).map(([pname, p]) => (
           <article key={pname} className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, textTransform: 'capitalize', color: 'var(--tx0)' }}>{pname}</h2>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--tx1)' }}>
+              <h2 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, textTransform: 'capitalize', color: 'var(--tx0)' }}>{pname}</h2>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)' }}>
                 <input
                   type="checkbox"
                   checked={p.enabled}
@@ -134,7 +145,7 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
             </div>
 
             <div>
-              <label htmlFor={`prov-url-${pname}`} style={{ display: 'block', fontSize: '11px', color: 'var(--tx2)', marginBottom: '3px' }}>Base URL</label>
+              <label htmlFor={`prov-url-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Base URL</label>
               <input
                 id={`prov-url-${pname}`}
                 type="url"
@@ -151,7 +162,7 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
 
             {pname !== 'ollama' && (
               <div>
-                <label htmlFor={`prov-key-${pname}`} style={{ display: 'block', fontSize: '11px', color: 'var(--tx2)', marginBottom: '3px' }}>
+                <label htmlFor={`prov-key-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>
                   API Key {p.api_key_set && <span style={{ color: 'var(--good)' }}>(saved)</span>}
                 </label>
                 <input
@@ -169,7 +180,7 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
       </section>
 
       {finops && (
-        <div className="vg-card" style={{ padding: '14px 18px', fontSize: '12px', color: 'var(--tx2)', fontFamily: 'var(--font-mono)' }}>
+        <div className="vg-card" style={{ padding: '14px 18px', fontSize: '0.75rem', color: 'var(--tx2)', fontFamily: 'var(--font-mono)' }}>
           FinOps Ledger: calls={finops.total_calls} · tokens={finops.total_tokens} · spend={typeof finops.total_spent_usd === 'number' ? `$${finops.total_spent_usd.toFixed(6)}` : finops.total_spent_usd} · zero-cost={finops.zero_cost_share_pct}%
         </div>
       )}

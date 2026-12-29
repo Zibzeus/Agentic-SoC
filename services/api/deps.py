@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import is_production
 from packages.shared.schemas import Role
 from services.api.core.auth import decode_access_token
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -112,7 +115,7 @@ async def get_tenant_db(
                 try:
                     await session.execute(text("RESET app.tenant_id"))
                 except Exception:
-                    pass
+                    logger.debug("Failed to reset app.tenant_id on DB session", exc_info=True)
 
 
 def require_roles(*allowed_roles: str):

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { apiFetch, IntegrationItem, IntegrationTestResult } from '../api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { apiFetch, formatError, IntegrationItem, IntegrationTestResult } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import CustomMcpBuilder from '../components/CustomMcpBuilder'
 import { Icon } from '../components/Icons'
 import IntegrationWizard from '../components/IntegrationWizard'
 import McpSurfaceTab from '../components/McpSurfaceTab'
+import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 import {
   CATALOG_CATEGORIES,
   findCatalogItem,
@@ -17,6 +18,7 @@ type IntTab = 'connected' | 'add' | 'custom' | 'surface'
 export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [tab, setTab] = useState<IntTab>('connected')
   const [items, setItems] = useState<IntegrationItem[]>([])
+  const [loading, setLoading] = useState(true)
   const [category, setCategory] = useState('All')
   const [search, setSearch] = useState('')
   const [wizardMeta, setWizardMeta] = useState<IntegrationMetadata | null>(null)
@@ -26,14 +28,18 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
 
-  const reload = () =>
+  const reload = useCallback(() => {
+    setLoading(true)
+    setError('')
     apiFetch<IntegrationItem[]>('/api/v1/integrations')
       .then(setItems)
-      .catch((e) => setError(String(e)))
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
+  }, [])
 
   useEffect(() => {
     reload()
-  }, [])
+  }, [reload])
 
   const notify = (text: string) => {
     setMsg(text)
@@ -72,7 +78,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
       notify(`${item.name} ${!item.enabled ? 'enabled' : 'disabled'}.`)
       reload()
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(null)
     }
@@ -86,7 +92,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
       notify(`${item.name}: ${res.success ? '✓' : '✗'} ${res.message}`)
       reload()
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(null)
     }
@@ -100,7 +106,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
       notify(`Removed integration '${item.name}' and its stored secrets.`)
       reload()
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusy(null)
     }
@@ -134,16 +140,13 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Vigil 1:1 Header */}
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '12px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-              Integrations &amp; MCP Hub
-            </h1>
-            <span className="vg-pill ac" style={{ fontSize: '10px' }}>Adopted from Vigil SOC · Apache-2.0</span>
+            <h1 className="vg-page-title">Integrations &amp; MCP Hub</h1>
+            <span className="vg-pill">Vigil SOC · Apache-2.0</span>
           </div>
-          <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          <p className="vg-page-sub">
             Tools Agentic-Soc reads from and acts through. Secrets are separated from config and never returned in API responses.
           </p>
         </div>
@@ -157,35 +160,25 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
         </div>
       </div>
 
-      {/* Vigil 1:1 6 KPI Tiles */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '10px' }}>
+      <div className="vg-stat-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
         {[
           ['Connected', stats.connected, 'var(--tx0)'],
           ['Healthy', stats.healthy, 'var(--good)'],
           ['Need attention', stats.attention, stats.attention ? 'var(--fair)' : 'var(--tx0)'],
           ['Switched off', stats.off, 'var(--tx2)'],
-          ['Not confirmed', stats.unconfirmed, 'var(--ac)'],
-          ['Available to add', stats.available, 'var(--tx0)']
+          ['Not confirmed', stats.unconfirmed, 'var(--tx2)'],
+          ['Available', stats.available, 'var(--tx0)']
         ].map(([label, val, color]) => (
-          <div key={String(label)} className="vg-card" style={{ padding: '12px 14px' }}>
-            <div style={{ fontSize: '10.5px', fontWeight: 600, color: 'var(--tx2)' }}>{label}</div>
-            <div style={{ marginTop: '4px', fontSize: '22px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: String(color) }}>{val}</div>
+          <div key={String(label)} className="vg-stat-cell" style={{ padding: '12px 14px' }}>
+            <div className="vg-stat-label">{label}</div>
+            <div className="vg-stat-value" style={{ fontSize: '1.375rem', color: String(color) }}>{val}</div>
           </div>
         ))}
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
-      )}
-      {msg && (
-        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
-          {msg}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} onRetry={reload} />}
+      {msg && <StatusBanner tone="success" message={msg} />}
 
-      {/* Tabs */}
       <div role="tablist" aria-label="Integrations views" style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--ln1)', overflowX: 'auto' }}>
         {tabs.map(([k, label, count]) => {
           const active = tab === k
@@ -206,27 +199,28 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
                 borderBottom: `2px solid ${active ? 'var(--ac)' : 'transparent'}`,
                 color: active ? 'var(--tx0)' : 'var(--tx2)',
                 fontWeight: active ? 600 : 500,
-                fontSize: '13px',
+                fontSize: '0.8125rem',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap'
               }}
             >
               {label}
-              {count !== null && <span className="vg-pill" style={{ padding: '0 6px', fontSize: '10px' }}>{count}</span>}
+              {count !== null && <span className="vg-pill" style={{ padding: '0 6px' }}>{count}</span>}
             </button>
           )
         })}
       </div>
 
-      {/* Tab 1: Connected */}
       {tab === 'connected' && (
-        items.length === 0 ? (
-          <div className="vg-card" style={{ padding: '40px', textAlign: 'center' }}>
-            <p style={{ margin: '0 0 12px', color: 'var(--tx2)' }}>No integrations connected yet. Connect RastroSOC, Splunk, Defender, Elastic, or import an MCP JSON file.</p>
-            <button type="button" className="vg-btn vg-btn-primary" onClick={() => setTab('add')}>
-              Browse {INTEGRATION_CATALOG.length} Integrations
-            </button>
-          </div>
+        loading && items.length === 0 ? (
+          <LoadingSkeleton label="Loading connected integrations…" cards={2} rows={2} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            title="No integrations connected yet"
+            description="Connect RastroSOC, Splunk, Defender, Elastic, or import an mcpServers JSON file."
+            actionLabel={`Browse ${INTEGRATION_CATALOG.length} Integrations`}
+            onAction={() => setTab('add')}
+          />
         ) : (
           <div tabIndex={0} role="region" aria-labelledby="connected-int-caption" className="table-wrapper">
             <table className="soc-table">
@@ -244,7 +238,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
               <tbody>
                 {items.map((item) => {
                   const meta = findCatalogItem(item.id, item.base_id)
-                  const tone = item.health_state === 'healthy' ? 'good' : item.health_state === 'switched_off' ? '' : item.health_state === 'no_attempt_yet' ? 'ac' : 'poor'
+                  const tone = item.health_state === 'healthy' ? 'good' : item.health_state === 'switched_off' || item.health_state === 'no_attempt_yet' ? '' : 'poor'
                   return (
                     <tr key={item.id}>
                       <th scope="row">
@@ -254,22 +248,22 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
                           </div>
                           <div>
                             <div style={{ fontWeight: 600, color: 'var(--tx0)' }}>{item.name}</div>
-                            <div style={{ fontSize: '10.5px', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>{item.id}</div>
+                            <div style={{ fontSize: '0.6875rem', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>{item.id}</div>
                           </div>
                         </div>
                       </th>
-                      <td data-label="Category" style={{ fontSize: '12px', color: 'var(--tx2)' }}>{item.category}</td>
-                      <td data-label="Transport"><span className="vg-pill" style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{item.transport}</span></td>
+                      <td data-label="Category" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>{item.category}</td>
+                      <td data-label="Transport"><span className="vg-pill" style={{ fontFamily: 'var(--font-mono)' }}>{item.transport}</span></td>
                       <td data-label="Health"><span className={`vg-pill ${tone}`}>{item.health_state}</span></td>
-                      <td data-label="Last Verified" className="font-mono" style={{ fontSize: '11px', color: 'var(--tx2)' }}>{item.last_test_wib}</td>
+                      <td data-label="Last Verified" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>{item.last_test_wib}</td>
                       <td data-label="Actions">
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                          <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} disabled={busy === item.id} onClick={() => openEdit(item)}>Configure</button>
-                          <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} disabled={busy === item.id} onClick={() => testItem(item)}>Test</button>
-                          <button type="button" className="vg-btn" style={{ minHeight: '26px', fontSize: '11px' }} disabled={busy === item.id} onClick={() => toggleEnabled(item)}>
+                          <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => openEdit(item)}>Configure</button>
+                          <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => testItem(item)}>Test</button>
+                          <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => toggleEnabled(item)}>
                             {item.enabled ? 'Disable' : 'Enable'}
                           </button>
-                          <button type="button" className="vg-btn vg-btn-danger" style={{ minHeight: '26px', fontSize: '11px' }} disabled={busy === item.id} onClick={() => setRemoving(item)}>
+                          <button type="button" className="vg-btn vg-btn-danger" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => setRemoving(item)}>
                             Remove
                           </button>
                         </div>
@@ -283,7 +277,6 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
         )
       )}
 
-      {/* Tab 2: Add integration (Vigil 1:1 Catalog Card Grid) */}
       {tab === 'add' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
@@ -310,54 +303,62 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px' }}>
-            {catalogShown.map((c) => {
-              const isConn = connectedIds.has(c.id)
-              return (
-                <article key={c.id} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '10px' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--ln1)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-                        {c.logo ? <img src={c.logo} alt="" style={{ width: '20px', height: '20px', objectFit: 'contain' }} /> : <Icon name="shield" size={16} />}
+          {catalogShown.length === 0 ? (
+            <EmptyState
+              title="No matching integrations"
+              description="Try clearing your search term or switching back to All categories."
+              actionLabel="Reset Filters"
+              onAction={() => { setCategory('All'); setSearch('') }}
+            />
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px' }}>
+              {catalogShown.map((c) => {
+                const isConn = connectedIds.has(c.id)
+                return (
+                  <article key={c.id} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '10px' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                        <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg2)', border: '1px solid var(--ln1)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                          {c.logo ? <img src={c.logo} alt="" style={{ width: '20px', height: '20px', objectFit: 'contain' }} /> : <Icon name="shield" size={16} />}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <h2 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: 'var(--tx0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {c.name}
+                          </h2>
+                          <div style={{ fontSize: '0.6875rem', color: 'var(--tx3)' }}>{c.category}</div>
+                        </div>
+                        <span className={`vg-pill ${isConn ? 'good' : ''}`}>
+                          {isConn ? 'Connected' : 'Available'}
+                        </span>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <h2 style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: 'var(--tx0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {c.name}
-                        </h2>
-                        <div style={{ fontSize: '10.5px', color: 'var(--tx3)' }}>{c.category}</div>
-                      </div>
-                      <span className={`vg-pill ${isConn ? 'good' : ''}`} style={{ fontSize: '10px' }}>
-                        {isConn ? 'Connected' : 'Available'}
-                      </span>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--tx2)', lineHeight: 1.45 }}>
+                        {c.description}
+                      </p>
                     </div>
-                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--tx2)', lineHeight: 1.45 }}>
-                      {c.description}
-                    </p>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>
-                      {c.transport} {c.license ? `· ${c.license}` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      className={isConn ? 'vg-btn' : 'vg-btn vg-btn-primary'}
-                      style={{ minHeight: '28px', fontSize: '11.5px' }}
-                      onClick={() => {
-                        setWizardMeta(c)
-                        setWizardExisting(items.find((i) => i.id === c.id) || null)
-                      }}
-                    >
-                      {isConn ? 'Configure / Add another' : 'Connect'}
-                    </button>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '0.6875rem', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>
+                        {c.transport} {c.license ? `· ${c.license}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className={isConn ? 'vg-btn' : 'vg-btn vg-btn-primary'}
+                        style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                        onClick={() => {
+                          setWizardMeta(c)
+                          setWizardExisting(items.find((i) => i.id === c.id) || null)
+                        }}
+                      >
+                        {isConn ? 'Configure' : 'Connect'}
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Tab 3: Custom MCP Builder & Import JSON */}
       {tab === 'custom' && (
         <CustomMcpBuilder
           onCreated={(text) => {
@@ -368,10 +369,8 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
         />
       )}
 
-      {/* Tab 4: Inbound MCP Server Surface */}
       {tab === 'surface' && <McpSurfaceTab />}
 
-      {/* Slide-Over Setup Wizard (Vigil 1:1) */}
       <IntegrationWizard
         meta={wizardMeta}
         existing={wizardExisting}
@@ -382,7 +381,6 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
         }}
       />
 
-      {/* Native Confirm Remove Dialog */}
       <ConfirmDialog
         open={removing !== null}
         title={`Remove ${removing?.name ?? 'integration'}?`}

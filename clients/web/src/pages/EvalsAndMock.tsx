@@ -1,21 +1,33 @@
-import { useEffect, useState } from 'react'
-import { apiFetch, EvalRunItem, EvalScenario } from '../api'
+import { useCallback, useEffect, useState } from 'react'
+import { apiFetch, EvalRunItem, EvalScenario, formatError } from '../api'
+import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [scenarios, setScenarios] = useState<EvalScenario[]>([])
   const [runs, setRuns] = useState<EvalRunItem[]>([])
+  const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
 
-  const reload = () => {
-    apiFetch<EvalScenario[]>('/api/v1/evals/scenarios').then(setScenarios).catch(() => {})
-    apiFetch<EvalRunItem[]>('/api/v1/evals/runs').then(setRuns).catch(() => {})
-  }
+  const reload = useCallback(() => {
+    setLoading(true)
+    setError('')
+    Promise.all([
+      apiFetch<EvalScenario[]>('/api/v1/evals/scenarios'),
+      apiFetch<EvalRunItem[]>('/api/v1/evals/runs')
+    ])
+      .then(([sc, rn]) => {
+        setScenarios(sc)
+        setRuns(rn)
+      })
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
+  }, [])
 
   useEffect(() => {
     reload()
-  }, [])
+  }, [reload])
 
   const runScenario = async (scenarioId: string) => {
     setError('')
@@ -33,7 +45,7 @@ export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) =>
       onNotify?.(note)
       reload()
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusyId(null)
     }
@@ -51,85 +63,106 @@ export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) =>
       setMsg(note)
       onNotify?.(note)
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     } finally {
       setBusyId(null)
     }
   }
 
+  const passedCount = runs.filter((r) => r.passed).length
+  const failedCount = runs.length - passedCount
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-            Agent Evals &amp; Mock SIEM Mode
-          </h1>
-          <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+          <h1 className="vg-page-title">Agent Evals &amp; Mock SIEM Mode</h1>
+          <p className="vg-page-sub">
             Replay the live SHA-256 ledger and test guardrails using deterministic &amp; air-gapped Ollama scenarios.
           </p>
         </div>
         <button type="button" disabled={busyId === 'seed'} onClick={seedMockFleet} className="vg-btn vg-btn-primary">
-          {busyId === 'seed' ? 'Seeding...' : 'Seed Mock SIEM Fleet'}
+          {busyId === 'seed' ? 'Seeding…' : 'Seed Mock SIEM Fleet'}
         </button>
       </div>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
-      )}
-      {msg && (
-        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
-          {msg}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} onRetry={reload} />}
+      {msg && <StatusBanner tone="success" message={msg} />}
 
-      <section className="grid gap-3 md:grid-cols-2">
-        {scenarios.map((s) => (
-          <article key={s.id} className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '12px' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <h2 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--tx0)' }}>{s.name}</h2>
-                {s.airgapped_compatible && <span className="vg-pill good" style={{ fontSize: '10px' }}>Air-gap OK</span>}
-              </div>
-              <p style={{ margin: '6px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>{s.description}</p>
+      {loading && scenarios.length === 0 && runs.length === 0 ? (
+        <LoadingSkeleton label="Loading evaluation scenarios…" cards={2} rows={3} />
+      ) : (
+        <>
+          <div className="vg-stat-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+            <div className="vg-stat-cell">
+              <div className="vg-stat-label">Scenarios</div>
+              <div className="vg-stat-value">{scenarios.length}</div>
             </div>
-            <button type="button" disabled={busyId === s.id} onClick={() => runScenario(s.id)} className="vg-btn" style={{ alignSelf: 'flex-start' }}>
-              {busyId === s.id ? 'Running...' : `Run ${s.id}`}
-            </button>
-          </article>
-        ))}
-      </section>
+            <div className="vg-stat-cell">
+              <div className="vg-stat-label">Recorded Runs</div>
+              <div className="vg-stat-value">{runs.length}</div>
+            </div>
+            <div className="vg-stat-cell">
+              <div className="vg-stat-label">Passed</div>
+              <div className="vg-stat-value" style={{ color: 'var(--good)' }}>{passedCount}</div>
+            </div>
+            <div className="vg-stat-cell">
+              <div className="vg-stat-label">Failed</div>
+              <div className="vg-stat-value" style={{ color: failedCount > 0 ? 'var(--poor)' : 'var(--tx0)' }}>{failedCount}</div>
+            </div>
+          </div>
 
-      <div tabIndex={0} role="region" aria-labelledby="eval-runs-caption" className="table-wrapper">
-        <table className="soc-table">
-          <caption id="eval-runs-caption">Recent Agent Eval &amp; Ledger Replay runs (WIB)</caption>
-          <thead>
-            <tr>
-              <th scope="col">Scenario</th>
-              <th scope="col">Status</th>
-              <th scope="col">Model</th>
-              <th scope="col">Summary</th>
-              <th scope="col">Time (WIB)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.length === 0 ? (
-              <tr><td colSpan={5} style={{ color: 'var(--tx3)' }}>No eval runs recorded yet.</td></tr>
-            ) : (
-              runs.map((r) => (
-                <tr key={r.id}>
-                  <th scope="row" className="font-mono" style={{ fontSize: '11.5px' }}>{r.scenario_id}</th>
-                  <td data-label="Status"><span className={`vg-pill ${r.passed ? 'good' : 'poor'}`}>{r.status}</span></td>
-                  <td data-label="Model" className="font-mono" style={{ fontSize: '11.5px' }}>{r.model}</td>
-                  <td data-label="Summary" style={{ fontSize: '12px' }}>{r.summary}</td>
-                  <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '11.5px', color: 'var(--tx2)' }}>{r.created_at_wib}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+          <section className="grid gap-3 md:grid-cols-2">
+            {scenarios.map((s) => (
+              <article key={s.id} className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '12px' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <h2 className="vg-section-title">{s.name}</h2>
+                    {s.airgapped_compatible && <span className="vg-pill good">✓ Air-gap OK</span>}
+                  </div>
+                  <p style={{ margin: '6px 0 0', fontSize: '0.8125rem', color: 'var(--tx2)' }}>{s.description}</p>
+                </div>
+                <button type="button" disabled={busyId === s.id} onClick={() => runScenario(s.id)} className="vg-btn" style={{ alignSelf: 'flex-start' }}>
+                  {busyId === s.id ? 'Running…' : `Run ${s.id}`}
+                </button>
+              </article>
+            ))}
+          </section>
+
+          {runs.length === 0 ? (
+            <EmptyState
+              title="No eval runs recorded yet"
+              description="Run one of the guardrail scenarios above to verify autonomy, 4-Eyes, or ledger replay."
+            />
+          ) : (
+            <div tabIndex={0} role="region" aria-labelledby="eval-runs-caption" className="table-wrapper">
+              <table className="soc-table">
+                <caption id="eval-runs-caption">Recent Agent Eval &amp; Ledger Replay runs (WIB)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Scenario</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Model</th>
+                    <th scope="col">Summary</th>
+                    <th scope="col">Time (WIB)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.map((r) => (
+                    <tr key={r.id}>
+                      <th scope="row" className="font-mono" style={{ fontSize: '0.75rem' }}>{r.scenario_id}</th>
+                      <td data-label="Status"><span className={`vg-pill ${r.passed ? 'good' : 'poor'}`}>{r.status}</span></td>
+                      <td data-label="Model" className="font-mono" style={{ fontSize: '0.75rem' }}>{r.model}</td>
+                      <td data-label="Summary" style={{ fontSize: '0.8125rem' }}>{r.summary}</td>
+                      <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>{r.created_at_wib}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }

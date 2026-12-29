@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react'
-import { apiFetch, ApprovalItem } from '../api'
+import React, { useCallback, useEffect, useState } from 'react'
+import { apiFetch, ApprovalItem, formatError } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
+import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 export default function Approvals({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [items, setItems] = useState<ApprovalItem[]>([])
+  const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [actionType, setActionType] = useState('isolate_host')
@@ -15,14 +17,18 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
     destructive: boolean
   } | null>(null)
 
-  const reload = () =>
+  const reload = useCallback(() => {
+    setLoading(true)
+    setError('')
     apiFetch<ApprovalItem[]>('/api/v1/approvals')
       .then(setItems)
-      .catch((e) => setError(String(e)))
+      .catch((err) => setError(formatError(err)))
+      .finally(() => setLoading(false))
+  }, [])
 
   useEffect(() => {
     reload()
-  }, [])
+  }, [reload])
 
   const submitProposal = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -43,7 +49,7 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
       onNotify?.(note)
       reload()
     } catch (err) {
-      setError(String(err))
+      setError(formatError(err))
     }
   }
 
@@ -58,25 +64,23 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
       setMsg(note)
       onNotify?.(note)
       reload()
-    } catch (e) {
-      setError(String(e))
+    } catch (err) {
+      setError(formatError(err))
     }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: 'var(--tx0)', letterSpacing: '-0.02em' }}>
-          HITL &amp; 4-Eyes Approval Gate
-        </h1>
-        <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--tx2)' }}>
+        <h1 className="vg-page-title">HITL &amp; 4-Eyes Approval Gate</h1>
+        <p className="vg-page-sub">
           Destructive actions (isolate_host, block_ip, disable_user, rtr_exec) require 2 distinct approvers.
         </p>
       </div>
 
       <form onSubmit={submitProposal} className="vg-card grid gap-3 md:grid-cols-4" style={{ padding: '16px 18px' }}>
         <div>
-          <label htmlFor="apr-action" style={{ display: 'block', fontSize: '11.5px', color: 'var(--tx2)', marginBottom: '4px' }}>Action Type</label>
+          <label htmlFor="apr-action" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Action Type</label>
           <select id="apr-action" name="action_type" value={actionType} onChange={(e) => setActionType(e.target.value)} className="vg-select">
             <option value="isolate_host">isolate_host (4-Eyes)</option>
             <option value="block_ip">block_ip (4-Eyes)</option>
@@ -86,7 +90,7 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
           </select>
         </div>
         <div className="md:col-span-2">
-          <label htmlFor="apr-reason" style={{ display: 'block', fontSize: '11.5px', color: 'var(--tx2)', marginBottom: '4px' }}>
+          <label htmlFor="apr-reason" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>
             Justification <span aria-hidden="true">*</span>
           </label>
           <input id="apr-reason" name="reason" type="text" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Evidence summary for containment request" className="vg-input" />
@@ -98,28 +102,23 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
         </div>
       </form>
 
-      {error && (
-        <div role="alert" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--poor-ln)', background: 'var(--poor-bg)', color: 'var(--poor)', fontSize: '12.5px' }}>
-          Error: {error}
-        </div>
-      )}
-      {msg && (
-        <div role="status" style={{ padding: '10px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--good-ln)', background: 'var(--good-bg)', color: 'var(--good)', fontSize: '12.5px' }}>
-          {msg}
-        </div>
-      )}
+      {error && <StatusBanner tone="error" message={error} onRetry={reload} />}
+      {msg && <StatusBanner tone="success" message={msg} />}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {items.length === 0 ? (
-          <div className="vg-card" style={{ padding: '32px', textAlign: 'center', color: 'var(--tx3)' }}>
-            No approval requests queued.
-          </div>
-        ) : (
-          items.map((a) => (
+      {loading && items.length === 0 ? (
+        <LoadingSkeleton label="Loading approval queue…" cards={2} rows={2} />
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="No approval requests queued"
+          description="Queue a containment proposal above or let an agent propose a gated action."
+        />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {items.map((a) => (
             <article key={a.id} className="vg-card" style={{ padding: '16px 18px' }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
+                  <h2 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--tx0)' }}>
                     {a.action_type}
                   </h2>
                   {a.destructive && <span className="vg-pill poor">DESTRUCTIVE · 4-EYES</span>}
@@ -127,12 +126,11 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
                     {a.status}
                   </span>
                 </div>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', color: 'var(--tx2)' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--tx2)' }}>
                   {a.approvers.length}/{a.required_approvals} approvers
                 </span>
               </div>
 
-              {/* 4-Eyes Sign-Off Slots */}
               <div style={{ display: 'grid', gridTemplateColumns: `repeat(${a.required_approvals}, minmax(0, 1fr))`, gap: '8px', margin: '12px 0' }}>
                 {Array.from({ length: a.required_approvals }).map((_, idx) => {
                   const approver = a.approvers[idx]
@@ -140,14 +138,15 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
                     <div
                       key={idx}
                       style={{
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: 'var(--r-sm)',
                         border: `1px solid ${approver ? 'var(--good-ln)' : 'var(--ln1)'}`,
                         background: approver ? 'var(--good-bg)' : 'var(--bg2)',
-                        fontSize: '12px',
+                        fontSize: '0.75rem',
                         color: approver ? 'var(--good)' : 'var(--tx3)'
                       }}
                     >
+                      <span aria-hidden="true">{approver ? '✓ ' : '○ '}</span>
                       <strong>Approver {idx + 1}: </strong>
                       {approver ? `${approver} (signed)` : 'Waiting distinct reviewer'}
                     </div>
@@ -155,8 +154,8 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
                 })}
               </div>
 
-              <p style={{ margin: '0 0 4px', fontSize: '13px', color: 'var(--tx1)' }}>{a.reason || 'Not recorded'}</p>
-              <div style={{ fontSize: '11.5px', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
+              <p style={{ margin: '0 0 4px', fontSize: '0.8125rem', color: 'var(--tx1)' }}>{a.reason || 'Not recorded'}</p>
+              <div style={{ fontSize: '0.75rem', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
                 Requested by {a.requested_by} · connector: {a.target_connector} · {a.created_at_wib}
               </div>
 
@@ -179,9 +178,9 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
                 </div>
               )}
             </article>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
 
       <ConfirmDialog
         open={pendingDecision !== null}

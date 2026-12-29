@@ -17,8 +17,8 @@ body,
 
 body {
   font-family: var(--font-ui);
-  font-size: 13.5px;
-  line-height: 1.45;
+  font-size: 0.875rem;
+  line-height: 1.5;
   color: var(--tx0);
   background: var(--bg0);
   font-variant-numeric: tabular-nums;
@@ -56,7 +56,7 @@ kbd {
   inset-inline-start: 0.75rem;
   z-index: 100;
   padding: 0.5rem 0.75rem;
-  background: var(--ac);
+  background: var(--ac-fill);
   color: var(--ac-tx);
   font-weight: 600;
   border-radius: var(--r-sm);
@@ -76,20 +76,51 @@ kbd {
   }
 }
 
-/* ---- Animations (Vigil tokens) ---- */
+.vg-page-title {
+  margin: 0;
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--tx0);
+}
+
+.vg-page-sub {
+  margin: 3px 0 0;
+  font-size: 0.8125rem;
+  color: var(--tx2);
+}
+
+.vg-section-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--tx0);
+}
+
+.vg-eyebrow {
+  margin: 0 0 10px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--tx2);
+}
+
 @keyframes vg-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.92); }
 }
 
-@keyframes vg-ring {
-  0% { opacity: 0.5; transform: scale(0.85); }
-  100% { opacity: 0; transform: scale(1.28); }
-}
-
 @keyframes vg-rise {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes vg-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
 }
 
 .vg-rise {
@@ -107,7 +138,6 @@ kbd {
   flex-shrink: 0;
 }
 
-/* ---- Enterprise Shell ---- */
 .vg-shell {
   display: flex;
   height: 100vh;
@@ -116,12 +146,15 @@ kbd {
   background: var(--bg0);
 }
 
+/* Liquid Glass is reserved strictly for floating navigation chrome */
 .vg-sidebar {
   width: var(--sidebar-w);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg1);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-inline-end: 1px solid var(--ln1);
   transition: width 0.16s ease;
   z-index: 30;
@@ -138,15 +171,15 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-block-end: 1px solid var(--ln0);
+  border-block-end: 1px solid var(--glass-border);
   flex-shrink: 0;
 }
 
 .vg-nav-group-label {
   padding: 14px 14px 4px;
-  font-size: 10px;
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--tx3);
 }
@@ -157,12 +190,12 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   border: none;
   border-inline-start: 3px solid transparent;
   background: transparent;
   color: var(--tx2);
-  font-size: 12.75px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   text-align: start;
@@ -210,7 +243,9 @@ kbd {
   height: var(--topbar-h);
   flex-shrink: 0;
   padding: 0 18px;
-  background: var(--bg1);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-block-end: 1px solid var(--ln1);
   display: flex;
   align-items: center;
@@ -218,15 +253,22 @@ kbd {
   gap: 12px;
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  .vg-sidebar,
+  .vg-topbar {
+    background: var(--bg1);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .vg-workspace {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 18px 22px 28px;
-  background:
-    radial-gradient(ellipse 65% 40% at 50% -10%, var(--ac-bg), transparent 70%),
-    var(--bg0);
+  padding: 20px 24px 32px;
+  background: var(--bg0);
 }
 
 .vg-copilot {
@@ -260,12 +302,11 @@ kbd {
   }
 }
 
-/* ---- Reusable Vigil + RastroSOC Surface & Control Primitives ---- */
 .vg-card {
   background: var(--bg1);
   border: 1px solid var(--ln1);
   border-radius: var(--r-lg);
-  box-shadow: 0 8px 24px -18px var(--shadow);
+  box-shadow: 0 2px 10px -6px var(--shadow);
 }
 
 .vg-panel {
@@ -274,13 +315,115 @@ kbd {
   border-radius: var(--r-md);
 }
 
+.vg-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 1px;
+  background: var(--ln1);
+  border: 1px solid var(--ln1);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.vg-stat-cell {
+  background: var(--bg1);
+  padding: 14px 16px;
+}
+
+.vg-stat-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--tx2);
+}
+
+.vg-stat-value {
+  margin-top: 4px;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-family: var(--font-mono);
+  color: var(--tx0);
+}
+
+.vg-stat-sub {
+  margin-top: 3px;
+  font-size: 0.75rem;
+  color: var(--tx3);
+}
+
+.vg-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  font-size: 0.8125rem;
+  border: 1px solid var(--ln1);
+  background: var(--bg2);
+  color: var(--tx0);
+}
+
+.vg-banner.error {
+  border-color: var(--poor-ln);
+  background: var(--poor-bg);
+  color: var(--poor);
+}
+
+.vg-banner.success {
+  border-color: var(--good-ln);
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+.vg-empty {
+  padding: 32px 20px;
+  text-align: center;
+  background: var(--bg1);
+  border: 1px dashed var(--ln2);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.vg-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+
+.vg-meter-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ac);
+  transition: width 0.2s ease;
+}
+
+.vg-meter-bar.warn {
+  background: var(--fair);
+}
+
+.vg-meter-bar.crit {
+  background: var(--poor);
+}
+
+.vg-meter-bar.good {
+  background: var(--good);
+}
+
 .vg-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.4;
   border: 1px solid var(--ln1);
@@ -294,7 +437,7 @@ kbd {
 .vg-pill.fair { background: var(--fair-bg); border-color: var(--fair-ln); color: var(--fair); }
 .vg-pill.poor { background: var(--poor-bg); border-color: var(--poor-ln); color: var(--poor); }
 .vg-pill.vio { background: var(--vio-bg); border-color: var(--vio-ln); color: var(--vio); }
-.vg-pill.teal { background: var(--teal-bg); border-color: rgba(20, 184, 166, 0.35); color: var(--teal); }
+.vg-pill.teal { background: var(--teal-bg); border-color: rgba(45, 212, 191, 0.36); color: var(--teal); }
 
 .vg-btn {
   display: inline-flex;
@@ -307,7 +450,7 @@ kbd {
   border: 1px solid var(--ln2);
   background: var(--bg2);
   color: var(--tx0);
-  font-size: 12.25px;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
@@ -325,15 +468,15 @@ kbd {
 }
 
 .vg-btn-primary {
-  background: var(--ac);
-  border-color: var(--ac);
+  background: var(--ac-fill);
+  border-color: var(--ac-fill);
   color: var(--ac-tx);
   font-weight: 600;
 }
 
 .vg-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
-  background: var(--ac);
+  background: var(--ac-fill);
 }
 
 .vg-btn-danger {
@@ -343,8 +486,9 @@ kbd {
 }
 
 .vg-btn-danger:hover:not(:disabled) {
-  background: var(--poor);
-  color: #fff;
+  background: var(--poor-fill);
+  border-color: var(--poor-fill);
+  color: #ffffff;
 }
 
 .vg-input,
@@ -355,7 +499,7 @@ kbd {
   border: 1px solid var(--ln1);
   background: var(--bg2);
   color: var(--tx0);
-  font-size: 13px;
+  font-size: 0.8125rem;
   width: 100%;
 }
 
@@ -375,7 +519,7 @@ textarea:user-invalid {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -388,7 +532,50 @@ textarea:user-invalid {
   display: inline-block;
 }
 
-/* ---- Native <dialog> ---- */
+.skeleton[aria-busy="true"] {
+  --skeleton-tone: color-mix(in oklab, var(--bg2) 82%, var(--tx2));
+  --skeleton-highlight: color-mix(in oklab, var(--bg3) 76%, var(--tx1));
+}
+
+.skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background-color: var(--skeleton-tone);
+}
+
+.skeleton-card {
+  border-radius: var(--r-lg);
+  border: 1px solid var(--ln1);
+  background: var(--bg1);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton[aria-busy="true"] .skeleton-line {
+    background-image: linear-gradient(
+      110deg,
+      transparent 25%,
+      var(--skeleton-highlight) 50%,
+      transparent 75%
+    );
+    background-size: 200% 100%;
+    animation: vg-shimmer 1.6s linear infinite;
+  }
+}
+
+@media (forced-colors: active) {
+  .skeleton[aria-busy="true"] {
+    --skeleton-tone: GrayText;
+    --skeleton-highlight: GrayText;
+  }
+  .skeleton[aria-busy="true"] .skeleton-line {
+    forced-color-adjust: none;
+  }
+}
+
 dialog:modal {
   overscroll-behavior: contain;
   background: var(--bg1);
@@ -408,7 +595,6 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
-/* ---- Responsive container-query tables ---- */
 .table-wrapper {
   overflow: auto;
   max-inline-size: 100%;
@@ -423,7 +609,7 @@ dialog::backdrop {
   inline-size: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 12.75px;
+  font-size: 0.8125rem;
   text-align: start;
 }
 
@@ -431,7 +617,7 @@ dialog::backdrop {
   caption-side: top;
   text-align: start;
   padding: 10px 14px;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--tx2);
   background: var(--bg1);
@@ -447,16 +633,16 @@ dialog::backdrop {
 
 .soc-table th,
 .soc-table td {
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-block-end: 1px solid var(--ln0);
   vertical-align: middle;
 }
 
 .soc-table thead th {
-  font-size: 10.5px;
+  font-size: 0.6875rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--tx2);
 }
 
@@ -509,7 +695,6 @@ dialog::backdrop {
   }
 }
 
-/* ---- Kill-Chain 7-stage segmented bar (RastroSOC) ---- */
 .kc-bar {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -517,9 +702,9 @@ dialog::backdrop {
 }
 
 .kc-seg {
-  padding: 4px 2px;
-  border-radius: 4px;
-  font-size: 9.5px;
+  padding: 5px 4px;
+  border-radius: 5px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-align: center;
   text-transform: uppercase;

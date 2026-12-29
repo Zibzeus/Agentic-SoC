@@ -70,42 +70,46 @@ export default function AlertRail({ findings, onOpenTriage }: AlertRailProps) {
           </li>
         ) : (
           filtered.map((f) => (
-            <li
-              key={f.id}
-              onClick={onOpenTriage}
-              style={{
-                padding: '10px 11px',
-                borderRadius: 'var(--r-md)',
-                border: '1px solid var(--ln0)',
-                background: 'var(--bg2)',
-                cursor: 'pointer'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                <span className="vg-sev-mark" style={{ color: sevColor(f.severity) }}>
-                  <i style={{ background: sevColor(f.severity) }} />
-                  {f.severity}
-                </span>
-                <span style={{ fontSize: '10.5px', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
-                  {f.created_at_wib.replace(' WIB', '')}
-                </span>
-              </div>
-              <div style={{ fontSize: '12.5px', fontWeight: 500, color: 'var(--tx0)', marginBottom: '5px' }}>
-                {f.title}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
-                <span className="vg-pill" style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
-                  {f.entity_host || f.entity_ip || 'Not recorded'}
-                </span>
-                <span className="vg-pill vio" style={{ fontSize: '10px' }}>
-                  {f.kill_chain_stage}
-                </span>
-                {f.case_id && (
-                  <span className="vg-pill ac" style={{ fontSize: '10px' }}>
-                    {f.case_id.slice(0, 14)}
+            <li key={f.id}>
+              <button
+                type="button"
+                onClick={onOpenTriage}
+                style={{
+                  width: '100%',
+                  textAlign: 'start',
+                  padding: '10px 11px',
+                  borderRadius: 'var(--r-md)',
+                  border: '1px solid var(--ln0)',
+                  background: 'var(--bg2)',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                  <span className="vg-sev-mark" style={{ color: sevColor(f.severity) }}>
+                    <i style={{ background: sevColor(f.severity) }} aria-hidden="true" />
+                    {f.severity}
                   </span>
-                )}
-              </div>
+                  <span style={{ fontSize: '0.6875rem', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>
+                    {f.created_at_wib.replace(' WIB', '')}
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--tx0)', marginBottom: '5px' }}>
+                  {f.title}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', alignItems: 'center' }}>
+                  <span className="vg-pill" style={{ fontFamily: 'var(--font-mono)' }}>
+                    {f.entity_host || f.entity_ip || 'Not recorded'}
+                  </span>
+                  <span className="vg-pill vio">
+                    {f.kill_chain_stage}
+                  </span>
+                  {f.case_id && (
+                    <span className="vg-pill ac">
+                      {f.case_id.slice(0, 14)}
+                    </span>
+                  )}
+                </div>
+              </button>
             </li>
           ))
         )}
