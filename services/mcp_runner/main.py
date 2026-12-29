@@ -93,7 +93,7 @@ def _allowed_hosts() -> set[str]:
     hosts = get_list_setting(
         "mcp_allowed_hosts",
         "MCP_ALLOWED_HOSTS",
-        ["127.0.0.1", "localhost", "host.docker.internal", "api", "mcp-runner"],
+        ["127.0.0.1", "localhost", "host.docker.internal", "api", "mcp-runner", "ollama"],
     )
     return {h.strip().lower() for h in hosts if h.strip()}
 

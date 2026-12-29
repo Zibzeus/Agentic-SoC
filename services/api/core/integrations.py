@@ -425,7 +425,7 @@ def _default_ai_providers() -> dict[str, dict[str, Any]]:
     return {
         "ollama": {
             "enabled": True,
-            "base_url": os.getenv("OLLAMA_URL", "http://host.docker.internal:11434"),
+            "base_url": os.getenv("OLLAMA_URL", "http://ollama:11434"),
             "api_key_set": False,
         },
         "openai_compatible": {

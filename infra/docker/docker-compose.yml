@@ -51,7 +51,7 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       BIFROST_ADMIN_PASSWORD: ${BIFROST_ADMIN_PASSWORD:-change-me-bifrost-password}
       BIFROST_PRICING_URL: file:///etc/bifrost/sheets/pricing.json
       BIFROST_PARAMS_URL: file:///etc/bifrost/sheets/params.json
@@ -78,7 +78,7 @@ services:
       ENV: ${ENV:-production}
       AGENTIC_API_URL: http://api:7101
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner,ollama}
       MCP_STDIO_ENABLED: ${MCP_STDIO_ENABLED:-false}
       MCP_STDIO_ALLOWED_COMMANDS: ${MCP_STDIO_ALLOWED_COMMANDS:-python3,uvx}
       SIEM_BASE_URL: ${SIEM_BASE_URL:-}
@@ -117,11 +117,12 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://agentic_app:agentic_app_dev_only@postgres:5432/agentic_soc}
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
       BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
       MCP_RUNNER_URL: http://mcp-runner:7102
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-127.0.0.1,localhost,host.docker.internal,api,mcp-runner,ollama}
       MCP_STDIO_ENABLED: ${MCP_STDIO_ENABLED:-false}
       MCP_STDIO_ALLOWED_COMMANDS: ${MCP_STDIO_ALLOWED_COMMANDS:-python3,uvx}
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-change-me-generate-32-byte-base64-key}
@@ -173,6 +174,7 @@ services:
       AGENT_INTERNAL_TOKEN: ${AGENT_INTERNAL_TOKEN:-change-me-internal-token}
       NATS_URL: ${NATS_URL:-nats://nats:4222}
       BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       BIFROST_DEFAULT_MODEL: ${BIFROST_DEFAULT_MODEL:-ollama/qwen2.5:7b}
       BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
       MCP_RUNNER_URL: http://mcp-runner:7102

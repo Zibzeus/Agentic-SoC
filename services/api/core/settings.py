@@ -63,7 +63,7 @@ SETTING_SPECS: list[dict[str, Any]] = [
         "category": "Containment & MCP Execution",
         "type": "string_list",
         "env_var": "MCP_ALLOWED_HOSTS",
-        "default": ["127.0.0.1", "localhost", "host.docker.internal", "api", "mcp-runner"],
+        "default": ["127.0.0.1", "localhost", "host.docker.internal", "api", "mcp-runner", "ollama"],
         "high_risk": True,
         "description": "Explicit hostnames allowed for outbound MCP and connector requests. Wildcard '*' is blocked in production.",
     },

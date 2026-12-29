@@ -25,5 +25,5 @@ docker exec agentic-soc-ollama-1 ollama cp "$MODEL_TAG" "$ALIAS_NAME" || true
 
 echo ""
 echo "Ready! In Agentic-Soc Web Console -> AI Models (Bifrost):"
-echo "  1. Keep 'ollama' enabled with Base URL: http://host.docker.internal:11434"
+echo "  1. Keep 'ollama' enabled with Base URL: http://ollama:11434"
 echo "  2. Click 'Test & Fetch Models' or select 'ollama/$ALIAS_NAME' for L1 Agent Tier."
