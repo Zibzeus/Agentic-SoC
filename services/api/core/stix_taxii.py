@@ -204,6 +204,7 @@ async def _upsert_extracted_iocs(
     existing = {(str(t).lower(), str(v).lower()) for t, v in existing_rows}
 
     new_ids: list[str] = []
+    ingested_items: list[dict[str, Any]] = []
     skipped = 0
     for item in items:
         key = (item["ioc_type"].lower(), item["value"].lower())
@@ -225,6 +226,17 @@ async def _upsert_extracted_iocs(
         )
         session.add(row)
         new_ids.append(ioc_id)
+        if len(ingested_items) < 50:
+            ingested_items.append(
+                {
+                    "id": ioc_id,
+                    "ioc_type": item["ioc_type"],
+                    "value": item["value"],
+                    "severity": item["severity"],
+                    "source": item["source"],
+                    "description": item.get("description", ""),
+                }
+            )
 
     ledger_payload = {"ingested": len(new_ids), "skipped": skipped, **(extra_ledger or {})}
     await append_ledger_entry(session, tenant_id=tenant_id, event_type=event_type, actor=actor, payload=ledger_payload)
@@ -245,6 +257,7 @@ async def _upsert_extracted_iocs(
         "swept_findings": swept_findings,
         "resweep_matches": resweep_matches,
         "new_ioc_ids": new_ids,
+        "ingested_items": ingested_items,
     }
 
 
@@ -331,7 +344,7 @@ def parse_cisa_kev_catalog(catalog: dict[str, Any], *, limit: int = 25) -> list[
     vulns = catalog.get("vulnerabilities")
     if not isinstance(vulns, list):
         raise ValueError("CISA KEV payload missing 'vulnerabilities' list.")
-    capped = max(1, min(100, int(limit)))
+    capped = 5000 if int(limit) <= 0 else max(1, min(5000, int(limit)))
     ordered = sorted(
         (v for v in vulns if isinstance(v, dict) and v.get("cveID")),
         key=lambda v: str(v.get("dateAdded") or ""),

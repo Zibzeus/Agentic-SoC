@@ -625,6 +625,15 @@ export interface TaxiiFeed {
   updated_at_wib: string
 }
 
+export interface IngestedIocPreview {
+  id: string
+  ioc_type: string
+  value: string
+  severity: string
+  source: string
+  description: string
+}
+
 export interface StixIngestResult {
   parsed: number
   ingested: number
@@ -632,6 +641,7 @@ export interface StixIngestResult {
   swept_findings: number
   resweep_matches: number
   new_ioc_ids: string[]
+  ingested_items?: IngestedIocPreview[]
   catalog_version?: string
   feed_id?: string
   status?: string

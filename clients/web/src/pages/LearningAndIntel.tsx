@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   apiFetch,
   downloadFile,
   formatError,
+  IngestedIocPreview,
   IOCItem,
   ResweepMatch,
   StixIngestResult,
@@ -31,6 +32,13 @@ const SAMPLE_STIX_BUNDLE = JSON.stringify(
   2
 )
 
+function severityTone(sev: string): string {
+  const s = sev.toLowerCase()
+  if (s === 'critical' || s === 'high') return 'poor'
+  if (s === 'medium') return 'fair'
+  return 'good'
+}
+
 export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<VerdictMatch[]>([])
@@ -49,6 +57,12 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     auth_type: 'none' as TaxiiFeed['auth_type'],
     api_key: ''
   })
+  const [lastIngestMeta, setLastIngestMeta] = useState<{ label: string; ingested: number; skipped: number; items: IngestedIocPreview[] } | null>(null)
+  const [iocSearch, setIocSearch] = useState('')
+  const [iocSourceFilter, setIocSourceFilter] = useState('all')
+  const [iocTypeFilter, setIocTypeFilter] = useState('all')
+  const [pageSize, setPageSize] = useState(25)
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState('')
   const [msg, setMsg] = useState('')
@@ -75,9 +89,44 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     reloadIntel()
   }, [reloadIntel])
 
+  const sources = useMemo(() => Array.from(new Set(iocs.map((i) => i.source))).sort(), [iocs])
+
+  const filteredIocs = useMemo(() => {
+    const q = iocSearch.trim().toLowerCase()
+    return iocs.filter((i) => {
+      if (iocSourceFilter !== 'all' && i.source !== iocSourceFilter) return false
+      if (iocTypeFilter !== 'all' && i.ioc_type !== iocTypeFilter) return false
+      if (!q) return true
+      return (
+        i.value.toLowerCase().includes(q) ||
+        i.description.toLowerCase().includes(q) ||
+        i.source.toLowerCase().includes(q) ||
+        (i.cve_id || '').toLowerCase().includes(q)
+      )
+    })
+  }, [iocs, iocSearch, iocSourceFilter, iocTypeFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filteredIocs.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const startIdx = (safePage - 1) * pageSize
+  const visibleIocs = filteredIocs.slice(startIdx, startIdx + pageSize)
+
+  useEffect(() => {
+    setPage(1)
+  }, [iocSearch, iocSourceFilter, iocTypeFilter, pageSize])
+
   const announce = (note: string) => {
     setMsg(note)
     onNotify?.(note)
+  }
+
+  const recordIngestPreview = (label: string, res: StixIngestResult) => {
+    setLastIngestMeta({
+      label,
+      ingested: res.ingested,
+      skipped: res.skipped,
+      items: res.ingested_items || []
+    })
   }
 
   const recall = async (e: React.FormEvent) => {
@@ -108,11 +157,26 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     }
   }
 
+  const removeIoc = async (ioc: IOCItem) => {
+    setError('')
+    setBusyAction(`del-${ioc.id}`)
+    try {
+      await apiFetch(`/api/v1/threat-intel/iocs/${encodeURIComponent(ioc.id)}`, { method: 'DELETE' })
+      announce(`Deleted IOC ${ioc.value} (${ioc.source}).`)
+      reloadIntel()
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
   const syncCisaKev = async () => {
     setError('')
     setBusyAction('cisa')
     try {
       const res = await apiFetch<StixIngestResult>(`/api/v1/threat-intel/feeds/cisa-kev/sync?limit=${kevLimit}`, { method: 'POST' })
+      recordIngestPreview(`CISA KEV v${res.catalog_version || 'latest'}`, res)
       announce(`CISA KEV synced (v${res.catalog_version || 'latest'}): ${res.ingested} new, ${res.skipped} skipped, ${res.resweep_matches} re-sweep hit(s).`)
       reloadIntel()
     } catch (err) {
@@ -159,6 +223,7 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     setBusyAction(`sync-${feed.id}`)
     try {
       const res = await apiFetch<StixIngestResult>(`/api/v1/threat-intel/taxii/feeds/${encodeURIComponent(feed.id)}/sync`, { method: 'POST' })
+      recordIngestPreview(`TAXII: ${feed.name}`, res)
       announce(`Synced "${feed.name}": ${res.ingested} new, ${res.skipped} skipped, ${res.resweep_matches} re-sweep hit(s).`)
       reloadIntel()
     } catch (err) {
@@ -190,6 +255,7 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
         method: 'POST',
         body: JSON.stringify(parsed)
       })
+      recordIngestPreview('STIX 2.1 Push', res)
       announce(`STIX 2.1 ingested: ${res.ingested} new, ${res.skipped} skipped, ${res.resweep_matches} re-sweep hit(s).`)
       reloadIntel()
     } catch (err) {
@@ -210,16 +276,18 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <label htmlFor="kev-limit" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>KEV limit</label>
-          <input
+          <select
             id="kev-limit"
-            type="number"
-            min={1}
-            max={100}
             value={kevLimit}
-            onChange={(e) => setKevLimit(Number(e.target.value) || 25)}
-            className="vg-input"
-            style={{ width: '70px' }}
-          />
+            onChange={(e) => setKevLimit(Number(e.target.value))}
+            className="vg-select"
+            style={{ width: '132px' }}
+          >
+            <option value={25}>Latest 25</option>
+            <option value={100}>Latest 100</option>
+            <option value={500}>Latest 500</option>
+            <option value={0}>All CISA KEV</option>
+          </select>
           <button type="button" className="vg-btn vg-btn-primary" disabled={busyAction === 'cisa'} onClick={syncCisaKev}>
             {busyAction === 'cisa' ? 'Syncing…' : 'Sync CISA KEV'}
           </button>
@@ -231,6 +299,39 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
 
       {error && <StatusBanner tone="error" message={error} onRetry={reloadIntel} />}
       {msg && <StatusBanner tone="success" message={msg} />}
+
+      {lastIngestMeta && (
+        <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <h2 className="vg-section-title">Recently Ingested ({lastIngestMeta.label})</h2>
+              <span className="vg-pill good">{lastIngestMeta.ingested} new</span>
+              <span className="vg-pill">{lastIngestMeta.skipped} skipped</span>
+            </div>
+            <button type="button" className="vg-btn" onClick={() => setLastIngestMeta(null)}>Dismiss</button>
+          </div>
+          {lastIngestMeta.items.length === 0 ? (
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--tx2)' }}>
+              All parsed indicators already exist in the watchlist (no duplicates added).
+            </p>
+          ) : (
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
+              {lastIngestMeta.items.map((item) => (
+                <li key={item.id} className="vg-panel" style={{ padding: '7px 10px', fontSize: '0.75rem', display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <span className="font-mono" style={{ fontWeight: 600, color: 'var(--ac)' }}>{item.value}</span>
+                    <span style={{ color: 'var(--tx2)', marginLeft: '8px' }}>{item.description}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                    <span className="vg-pill">{item.ioc_type}</span>
+                    <span className={`vg-pill ${severityTone(item.severity)}`}>{item.severity}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {loading && iocs.length === 0 && hits.length === 0 && feeds.length === 0 ? (
         <LoadingSkeleton label="Loading threat intelligence watchlist…" cards={2} rows={3} />
@@ -309,6 +410,97 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
               )}
             </section>
           </div>
+
+          <section className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h2 className="vg-section-title">Threat Intel Watchlist</h2>
+                <span className="vg-pill">{filteredIocs.length} / {iocs.length}</span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <label htmlFor="ioc-search" className="visually-hidden">Search watchlist</label>
+                <input
+                  id="ioc-search"
+                  type="search"
+                  className="vg-input"
+                  style={{ minWidth: '210px' }}
+                  placeholder="Search CVE, vendor, IP, description…"
+                  value={iocSearch}
+                  onChange={(e) => setIocSearch(e.target.value)}
+                />
+                <label htmlFor="ioc-source-filter" className="visually-hidden">Filter by source</label>
+                <select id="ioc-source-filter" className="vg-select" value={iocSourceFilter} onChange={(e) => setIocSourceFilter(e.target.value)} style={{ width: '150px' }}>
+                  <option value="all">All sources</option>
+                  {sources.map((src) => <option key={src} value={src}>{src}</option>)}
+                </select>
+                <label htmlFor="ioc-type-filter" className="visually-hidden">Filter by type</label>
+                <select id="ioc-type-filter" className="vg-select" value={iocTypeFilter} onChange={(e) => setIocTypeFilter(e.target.value)} style={{ width: '110px' }}>
+                  <option value="all">All types</option>
+                  <option value="cve">cve</option>
+                  <option value="ip">ip</option>
+                  <option value="domain">domain</option>
+                  <option value="url">url</option>
+                  <option value="hash">hash</option>
+                </select>
+                <label htmlFor="ioc-page-size" className="visually-hidden">Rows per page</label>
+                <select id="ioc-page-size" className="vg-select" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} style={{ width: '96px' }}>
+                  <option value={25}>25 / pg</option>
+                  <option value={50}>50 / pg</option>
+                  <option value={100}>100 / pg</option>
+                </select>
+              </div>
+            </div>
+
+            {filteredIocs.length === 0 ? (
+              <EmptyState title="No matching indicators" description="Try clearing the search/filters or sync CISA KEV above." />
+            ) : (
+              <>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', fontSize: '0.8125rem', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Value</th>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Type</th>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Source</th>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Severity</th>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Description</th>
+                        <th style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)', whiteSpace: 'nowrap' }}>Added (WIB)</th>
+                        <th style={{ textAlign: 'right', padding: '6px 8px', borderBottom: '1px solid var(--ln1)', color: 'var(--tx2)' }}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleIocs.map((i) => (
+                        <tr key={i.id}>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', fontWeight: 600, color: 'var(--ac)', whiteSpace: 'nowrap' }}>{i.value}</td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)' }}><span className="vg-pill">{i.ioc_type}</span></td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--tx1)', whiteSpace: 'nowrap' }}>{i.source}</td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)' }}><span className={`vg-pill ${severityTone(i.severity)}`}>{i.severity}</span></td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)', fontSize: '0.75rem', color: 'var(--tx1)', maxWidth: '380px' }}>{i.description || 'Not recorded'}</td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--tx2)', whiteSpace: 'nowrap' }}>{i.created_at_wib}</td>
+                          <td style={{ padding: '8px', borderBottom: '1px solid var(--ln0)', textAlign: 'right' }}>
+                            <button type="button" className="vg-btn" disabled={busyAction === `del-${i.id}`} onClick={() => removeIoc(i)}>
+                              {busyAction === `del-${i.id}` ? '…' : 'Delete'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--tx2)', flexWrap: 'wrap', gap: '8px' }}>
+                  <span>
+                    Showing {startIdx + 1}–{Math.min(startIdx + pageSize, filteredIocs.length)} of {filteredIocs.length}
+                  </span>
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <button type="button" className="vg-btn" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Prev</button>
+                    <span className="font-mono" style={{ padding: '0 6px', color: 'var(--tx0)' }}>Page {safePage} / {totalPages}</span>
+                    <button type="button" className="vg-btn" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
 
           <section className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>

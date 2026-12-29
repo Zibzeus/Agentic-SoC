@@ -28,7 +28,13 @@ from services.api.core.stix_taxii import (
     sync_cisa_kev_feed,
     sync_taxii_feed,
 )
-from services.api.core.threat_intel import add_ioc, list_iocs, list_resweep_matches, run_retrospective_resweep
+from services.api.core.threat_intel import (
+    add_ioc,
+    delete_ioc,
+    list_iocs,
+    list_resweep_matches,
+    run_retrospective_resweep,
+)
 from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 
@@ -71,10 +77,25 @@ async def api_recall_verdicts(
 
 @router.get("/threat-intel/iocs", response_model=list[IOCItemRead])
 async def api_list_iocs(
+    q: str | None = Query(default=None, max_length=200),
+    source: str | None = Query(default=None, max_length=100),
+    ioc_type: str | None = Query(default=None, max_length=20),
     actor: AuthContext = Depends(get_current_actor),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> list[IOCItemRead]:
-    return await list_iocs(session, tenant_id=actor.tenant_id)
+    return await list_iocs(session, tenant_id=actor.tenant_id, q=q, source=source, ioc_type=ioc_type)
+
+
+@router.delete("/threat-intel/iocs/{ioc_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def api_delete_ioc(
+    ioc_id: str,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> None:
+    try:
+        await delete_ioc(session, tenant_id=actor.tenant_id, ioc_id=ioc_id, actor=actor.username)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/threat-intel/iocs", status_code=status.HTTP_201_CREATED)
@@ -219,7 +240,7 @@ async def api_sync_taxii_feed(
 @router.post("/threat-intel/feeds/cisa-kev/sync")
 async def api_sync_cisa_kev(
     request: Request,
-    limit: int = Query(default=25, ge=1, le=100),
+    limit: int = Query(default=25, ge=0, le=5000),
     actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:

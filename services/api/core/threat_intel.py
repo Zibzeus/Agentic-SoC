@@ -72,10 +72,55 @@ async def add_ioc(
     return _to_ioc_read(row), resweep_result
 
 
-async def list_iocs(session: AsyncSession, *, tenant_id: str = "default-soc") -> list[IOCItemRead]:
-    stmt = select(IOCModel).where(IOCModel.tenant_id == tenant_id).order_by(IOCModel.created_at.desc())
+async def list_iocs(
+    session: AsyncSession,
+    *,
+    tenant_id: str = "default-soc",
+    q: str | None = None,
+    source: str | None = None,
+    ioc_type: str | None = None,
+) -> list[IOCItemRead]:
+    stmt = select(IOCModel).where(IOCModel.tenant_id == tenant_id)
+    if source and source.strip():
+        stmt = stmt.where(IOCModel.source == source.strip())
+    if ioc_type and ioc_type.strip():
+        stmt = stmt.where(IOCModel.ioc_type == ioc_type.strip().lower())
+    stmt = stmt.order_by(IOCModel.created_at.desc())
     rows = (await session.execute(stmt)).scalars().all()
+    if q and q.strip():
+        needle = q.strip().lower()
+        rows = [
+            r
+            for r in rows
+            if needle in (r.value or "").lower()
+            or needle in (r.description or "").lower()
+            or needle in (r.source or "").lower()
+            or needle in (r.cve_id or "").lower()
+        ]
     return [_to_ioc_read(r) for r in rows]
+
+
+async def delete_ioc(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    ioc_id: str,
+    actor: str = "analyst",
+) -> None:
+    row = await session.get(IOCModel, ioc_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise LookupError(f"IOC '{ioc_id}' not found.")
+    value = row.value
+    source = row.source
+    await session.delete(row)
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="ti.ioc_deleted",
+        actor=actor,
+        payload={"ioc_id": ioc_id, "value": value, "source": source},
+    )
+    await session.commit()
 
 
 async def run_retrospective_resweep(
