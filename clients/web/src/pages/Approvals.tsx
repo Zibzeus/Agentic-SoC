@@ -3,7 +3,13 @@ import { apiFetch, ApprovalItem, formatError } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
-export default function Approvals({ onNotify }: { onNotify?: (msg: string) => void }) {
+export default function Approvals({
+  onNotify,
+  refreshKey = 0
+}: {
+  onNotify?: (msg: string) => void
+  refreshKey?: number
+}) {
   const [items, setItems] = useState<ApprovalItem[]>([])
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
@@ -28,7 +34,7 @@ export default function Approvals({ onNotify }: { onNotify?: (msg: string) => vo
 
   useEffect(() => {
     reload()
-  }, [reload])
+  }, [reload, refreshKey])
 
   const submitProposal = async (e: React.FormEvent) => {
     e.preventDefault()

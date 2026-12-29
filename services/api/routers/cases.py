@@ -1,16 +1,50 @@
-"""Case management, Epistemic Brief, and Case Replay routes."""
+"""Case management, interactive Epistemic Brief actions, export, and replay routes."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.shared.schemas import CaseCreate, CaseRead, CaseUpdate, EpistemicBrief, LedgerEntryRead
-from services.api.core.cases import create_case, get_case, list_cases, save_epistemic_brief, update_case
+from packages.shared.schemas import (
+    ApprovalRead,
+    CaseContainmentPropose,
+    CaseCreate,
+    CaseEvidenceClaimCreate,
+    CaseHypothesisUpdate,
+    CaseRead,
+    CaseUpdate,
+    CaseVerdictSubmit,
+    EpistemicBrief,
+    LedgerEntryRead,
+    Role,
+)
+from services.api.core.cases import (
+    add_case_claim,
+    create_case,
+    export_case_bundle,
+    get_case,
+    list_cases,
+    propose_case_containment,
+    render_case_markdown,
+    save_epistemic_brief,
+    submit_case_verdict,
+    update_case,
+    update_case_hypothesis,
+)
 from services.api.core.governance import list_ledger_entries
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1/cases", tags=["cases"])
+
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
 
 
 @router.get("", response_model=list[CaseRead])
@@ -24,11 +58,14 @@ async def api_list_cases(
 @router.post("", response_model=CaseRead, status_code=status.HTTP_201_CREATED)
 async def api_create_case(
     payload: CaseCreate,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> CaseRead:
     payload = payload.model_copy(update={"tenant_id": actor.tenant_id})
-    return await create_case(session, payload=payload, actor=actor.username)
+    created = await create_case(session, payload=payload, actor=actor.username)
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", created.id)
+    return created
 
 
 @router.get("/{case_id}", response_model=CaseRead)
@@ -47,7 +84,8 @@ async def api_get_case(
 async def api_update_case(
     case_id: str,
     patch: CaseUpdate,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> CaseRead:
     updated = await update_case(
@@ -55,6 +93,7 @@ async def api_update_case(
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
     return updated
 
 
@@ -62,7 +101,8 @@ async def api_update_case(
 async def api_save_brief(
     case_id: str,
     brief: EpistemicBrief,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> CaseRead:
     updated = await save_epistemic_brief(
@@ -70,7 +110,113 @@ async def api_save_brief(
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
     return updated
+
+
+@router.post("/{case_id}/claims", response_model=CaseRead, status_code=status.HTTP_201_CREATED)
+async def api_add_claim(
+    case_id: str,
+    payload: CaseEvidenceClaimCreate,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> CaseRead:
+    updated = await add_case_claim(
+        session, case_id=case_id, tenant_id=actor.tenant_id, payload=payload, actor=actor.username
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return updated
+
+
+@router.patch("/{case_id}/hypotheses/{index}", response_model=CaseRead)
+async def api_update_hypothesis(
+    case_id: str,
+    index: int,
+    payload: CaseHypothesisUpdate,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> CaseRead:
+    try:
+        updated = await update_case_hypothesis(
+            session,
+            case_id=case_id,
+            tenant_id=actor.tenant_id,
+            index=index,
+            payload=payload,
+            actor=actor.username,
+        )
+    except IndexError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return updated
+
+
+@router.post("/{case_id}/verdict", response_model=CaseRead)
+async def api_submit_verdict(
+    case_id: str,
+    payload: CaseVerdictSubmit,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> CaseRead:
+    updated = await submit_case_verdict(
+        session, case_id=case_id, tenant_id=actor.tenant_id, payload=payload, actor=actor.username
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return updated
+
+
+@router.post("/{case_id}/containment", response_model=ApprovalRead, status_code=status.HTTP_201_CREATED)
+async def api_propose_containment(
+    case_id: str,
+    payload: CaseContainmentPropose,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> ApprovalRead:
+    approval = await propose_case_containment(
+        session,
+        case_id=case_id,
+        tenant_id=actor.tenant_id,
+        payload=payload,
+        actor=actor.username,
+        proposer_id=actor.user_id,
+    )
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "approval.updated", approval.id)
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return approval
+
+
+@router.get("/{case_id}/export")
+async def api_export_case(
+    case_id: str,
+    fmt: Literal["json", "md"] = Query(default="json", alias="format"),
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+):
+    bundle = await export_case_bundle(session, case_id=case_id, tenant_id=actor.tenant_id)
+    if bundle is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    if fmt == "md":
+        return PlainTextResponse(
+            content=render_case_markdown(bundle),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{case_id}.md"'},
+        )
+    return JSONResponse(
+        content=bundle,
+        headers={"Content-Disposition": f'attachment; filename="{case_id}.json"'},
+    )
 
 
 @router.get("/{case_id}/replay", response_model=list[LedgerEntryRead])

@@ -25,6 +25,7 @@ from services.api.routers import (
     integrations,
     mcp_server,
     memory_ti,
+    stream,
     triage,
     workflows,
 )
@@ -96,6 +97,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
     app.include_router(evals.router)
     app.include_router(integrations.router)
     app.include_router(mcp_server.router)
+    app.include_router(stream.router)
     return app
 
 

@@ -115,6 +115,8 @@ async def api_sync_source(
         await record_source_attempt(
             session, source=source, succeeded=True, received_data=bool(ingested_ids)
         )
+        if ingested_ids:
+            await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", ingested_ids[-1])
         return {"source_id": source_id, "ingested": len(ingested_ids), "finding_ids": ingested_ids}
     except Exception as exc:
         await record_source_attempt(session, source=source, succeeded=False, error_message=str(exc))
@@ -186,4 +188,5 @@ async def api_receive_webhook(
             "autonomy_tier": source.autonomy_tier,
         },
     )
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", created.id)
     return {"finding": created.model_dump(mode="json")}

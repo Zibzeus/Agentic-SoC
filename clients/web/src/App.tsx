@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiFetch, ApprovalItem, AuthUser, CaseItem, Finding, getToken, setToken } from './api'
 import AuthGate from './components/AuthGate'
 import CommandPalette, { CommandItem } from './components/CommandPalette'
 import CopilotDrawer from './components/CopilotDrawer'
 import { BrandMark, Icon, IconName } from './components/Icons'
+import { StreamEvent, useEventStream } from './hooks/useEventStream'
 import MissionControl from './pages/MissionControl'
 import Triage from './pages/Triage'
 import Investigations from './pages/Investigations'
@@ -65,6 +66,32 @@ export default function App() {
   const [scheme, setScheme] = useState<'dark' | 'light'>(() => readScheme())
   const [liveMsg, setLiveMsg] = useState('')
   const [counts, setCounts] = useState({ triage: 0, cases: 0, approvals: 0 })
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  const signOut = useCallback(() => {
+    setToken(null)
+    setUser(null)
+  }, [])
+
+  const notify = useCallback((msg: string) => {
+    setLiveMsg('')
+    setTimeout(() => setLiveMsg(msg), 20)
+  }, [])
+
+  const handleStreamEvent = useCallback((ev: StreamEvent) => {
+    setRefreshKey((k) => k + 1)
+    if (ev.event_type === 'finding.ingested') notify('New finding ingested.')
+    else if (ev.event_type === 'approval.updated') notify('Approval queue updated.')
+    else if (ev.event_type === 'case.updated') notify('Case updated.')
+    else if (ev.event_type === 'hunt.completed') notify('Deep hunt completed.')
+    else if (ev.event_type === 'ti.resweep') notify('Threat intel re-sweep updated.')
+  }, [notify])
+
+  const streamStatus = useEventStream({
+    enabled: Boolean(user),
+    onEvent: handleStreamEvent,
+    onAuthError: signOut
+  })
 
   useEffect(() => {
     if (!getToken()) {
@@ -86,7 +113,7 @@ export default function App() {
     ]).then(([f, c, a]) =>
       setCounts({ triage: f.length, cases: c.length, approvals: a.length })
     )
-  }, [user, tab])
+  }, [user, tab, refreshKey])
 
   useEffect(() => {
     const active = NAV_ITEMS.find((i) => i.id === tab)
@@ -113,16 +140,6 @@ export default function App() {
     } catch (err) {
       console.warn('Could not persist color-scheme:', err)
     }
-  }
-
-  const notify = (msg: string) => {
-    setLiveMsg('')
-    setTimeout(() => setLiveMsg(msg), 20)
-  }
-
-  const signOut = () => {
-    setToken(null)
-    setUser(null)
   }
 
   const go = (next: Tab) => {
@@ -280,6 +297,20 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            <span
+              className={`vg-pill ${streamStatus === 'live' ? 'good' : streamStatus === 'reconnecting' ? 'fair' : ''}`}
+              role="status"
+              aria-live="polite"
+              title="Real-time telemetry event stream status"
+            >
+              <span aria-hidden="true">
+                {streamStatus === 'live' ? '●' : streamStatus === 'reconnecting' ? '↻' : '○'}
+              </span>
+              <span className="hidden sm:inline">
+                {streamStatus === 'live' ? 'Live' : streamStatus === 'reconnecting' ? 'Reconnecting' : 'Offline'}
+              </span>
+            </span>
+
             <button type="button" className="vg-btn" onClick={() => setCmdOpen(true)} title="Command Palette">
               <Icon name="search" size={13} />
               <span className="hidden sm:inline">Quick Jump</span>
@@ -322,11 +353,11 @@ export default function App() {
 
         <main id="main-content" tabIndex={-1} className="vg-workspace">
           <div className="vg-rise" style={{ maxWidth: '1320px', margin: '0 auto' }}>
-            {tab === 'mission' && <MissionControl onNavigate={go} />}
-            {tab === 'triage' && <Triage onNotify={notify} />}
-            {tab === 'cases' && <Investigations />}
+            {tab === 'mission' && <MissionControl onNavigate={go} refreshKey={refreshKey} />}
+            {tab === 'triage' && <Triage onNotify={notify} refreshKey={refreshKey} />}
+            {tab === 'cases' && <Investigations userRole={user.role} onNotify={notify} refreshKey={refreshKey} />}
             {tab === 'hunt' && <DeepHunt onNotify={notify} />}
-            {tab === 'approvals' && <Approvals onNotify={notify} />}
+            {tab === 'approvals' && <Approvals onNotify={notify} refreshKey={refreshKey} />}
             {tab === 'sources' && <SourcesAndMcp onNotify={notify} />}
             {tab === 'ai' && <AiModels onNotify={notify} />}
             {tab === 'learning' && <LearningAndIntel onNotify={notify} />}

@@ -25,7 +25,13 @@ interface AgentDef {
   autonomy_cap: string
 }
 
-export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab) => void }) {
+export default function MissionControl({
+  onNavigate,
+  refreshKey = 0
+}: {
+  onNavigate?: (tab: Tab) => void
+  refreshKey?: number
+}) {
   const [readiness, setReadiness] = useState<InstallReadiness | null>(null)
   const [sources, setSources] = useState<SourceHealth[]>([])
   const [approvals, setApprovals] = useState<ApprovalItem[]>([])
@@ -69,7 +75,7 @@ export default function MissionControl({ onNavigate }: { onNavigate?: (tab: Tab)
 
   useEffect(() => {
     load()
-  }, [load])
+  }, [load, refreshKey])
 
   const recommendedCount = findings.filter((f) => f.risk_score >= 80 && !f.case_id).length
   const spendLabel =

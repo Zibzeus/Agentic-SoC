@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.shared.schemas import DeepHuntCreate, DeepHuntRead, FinOpsSummaryRead
+from packages.shared.schemas import DeepHuntCreate, DeepHuntRead, FinOpsSummaryRead, Role
 from services.api.core.deep_hunt import (
     get_deep_hunt,
     get_finops_summary,
     list_deep_hunts,
     run_bounded_deep_hunt,
 )
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1", tags=["hunts-finops"])
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
 
 
 @router.get("/hunts/deep", response_model=list[DeepHuntRead])
@@ -28,15 +34,18 @@ async def api_list_deep_hunts(
 @router.post("/hunts/deep", response_model=DeepHuntRead, status_code=status.HTTP_201_CREATED)
 async def api_run_deep_hunt(
     payload: DeepHuntCreate,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> DeepHuntRead:
     try:
-        return await run_bounded_deep_hunt(
+        created = await run_bounded_deep_hunt(
             session, tenant_id=actor.tenant_id, payload=payload, actor=actor.username
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Deep hunt failed: {exc}") from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "hunt.completed", created.id)
+    return created
 
 
 @router.get("/hunts/deep/{hunt_id}", response_model=DeepHuntRead)

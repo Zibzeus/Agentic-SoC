@@ -9,6 +9,7 @@ from packages.shared.nats_client import SUBJECT_TI_RESWEEP
 from packages.shared.schemas import (
     IOCItemCreate,
     IOCItemRead,
+    Role,
     TIResweepMatchRead,
     TIResweepResult,
     VerdictMemoryCreate,
@@ -16,15 +17,21 @@ from packages.shared.schemas import (
 )
 from services.api.core.memory import recall_verdicts, store_verdict_memory
 from services.api.core.threat_intel import add_ioc, list_iocs, list_resweep_matches, run_retrospective_resweep
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1", tags=["learning-and-intel"])
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
 
 
 @router.post("/memory/verdicts", response_model=VerdictMemoryMatch, status_code=status.HTTP_201_CREATED)
 async def api_store_verdict(
     payload: VerdictMemoryCreate,
-    actor: AuthContext = Depends(get_current_actor),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> VerdictMemoryMatch:
     return await store_verdict_memory(session, tenant_id=actor.tenant_id, payload=payload, actor=actor.username)
@@ -52,7 +59,7 @@ async def api_list_iocs(
 async def api_add_ioc(
     payload: IOCItemCreate,
     request: Request,
-    actor: AuthContext = Depends(get_current_actor),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict:
     ioc, resweep = await add_ioc(session, tenant_id=actor.tenant_id, payload=payload, actor=actor.username)
@@ -60,6 +67,7 @@ async def api_add_ioc(
         SUBJECT_TI_RESWEEP,
         {"tenant_id": actor.tenant_id, "ioc_id": ioc.id, "value": ioc.value},
     )
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "ti.resweep", ioc.id)
     return {
         "ioc": ioc.model_dump(mode="json"),
         "resweep": resweep.model_dump(mode="json") if resweep else None,
@@ -68,10 +76,13 @@ async def api_add_ioc(
 
 @router.post("/threat-intel/resweep", response_model=TIResweepResult)
 async def api_run_resweep(
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> TIResweepResult:
-    return await run_retrospective_resweep(session, tenant_id=actor.tenant_id, actor=actor.username)
+    result = await run_retrospective_resweep(session, tenant_id=actor.tenant_id, actor=actor.username)
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "ti.resweep", "manual")
+    return result
 
 
 @router.get("/threat-intel/resweep/matches", response_model=list[TIResweepMatchRead])

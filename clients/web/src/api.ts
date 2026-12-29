@@ -29,6 +29,26 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return res.json() as Promise<T>
 }
 
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const token = getToken()
+  const headers: Record<string, string> = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  const res = await fetch(`${API_BASE}${path}`, { headers })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(`${res.status}: ${text}`)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
 export interface AuthUser {
   user_id?: string
   id?: string
@@ -108,6 +128,7 @@ export interface CaseItem {
       statement: string
       falsification_criteria: string
       status: string
+      reason?: string
     }>
     claims: Array<{ claim: string; status: string; evidence_ref: string }>
     would_settle_it: string[]
@@ -136,6 +157,7 @@ export interface ApprovalItem {
   required_approvals: number
   status: string
   requested_by: string
+  proposer_id?: string | null
   approvers: string[]
   reason: string
   created_at_wib: string

@@ -21,29 +21,62 @@ async def store_verdict_memory(
     payload: VerdictMemoryCreate,
     actor: str = "analyst",
 ) -> VerdictMemoryMatch:
-    text = f"{payload.entity_key} {' '.join(payload.mitre_techniques)} {payload.verdict} {payload.summary}"
+    entity_key = payload.entity_key.strip().lower()
+    text = f"{entity_key} {' '.join(payload.mitre_techniques)} {payload.verdict} {payload.summary}"
     vec = deterministic_embedding(text, dim=64)
-    mid = f"mem-{uuid.uuid4().hex[:12]}"
-    row = VerdictMemoryModel(
-        id=mid,
-        tenant_id=tenant_id,
-        case_id=payload.case_id,
-        entity_key=payload.entity_key.strip().lower(),
-        mitre_techniques_json=payload.mitre_techniques,
-        verdict=payload.verdict,
-        confidence_pct=payload.confidence_pct,
-        summary=payload.summary,
-        embedding_json=vec,
-        created_at=utc_now(),
-    )
-    session.add(row)
+    now = utc_now()
+
+    existing: VerdictMemoryModel | None = None
+    if payload.case_id:
+        stmt = (
+            select(VerdictMemoryModel)
+            .where(
+                VerdictMemoryModel.tenant_id == tenant_id,
+                VerdictMemoryModel.case_id == payload.case_id,
+            )
+            .limit(1)
+        )
+        existing = (await session.execute(stmt)).scalar_one_or_none()
+
+    if existing is not None:
+        existing.entity_key = entity_key
+        existing.mitre_techniques_json = payload.mitre_techniques
+        existing.verdict = payload.verdict
+        existing.confidence_pct = payload.confidence_pct
+        existing.summary = payload.summary
+        existing.embedding_json = vec
+        existing.created_at = now
+        row = existing
+        event_type = "memory.verdict_updated"
+    else:
+        mid = f"mem-{uuid.uuid4().hex[:12]}"
+        row = VerdictMemoryModel(
+            id=mid,
+            tenant_id=tenant_id,
+            case_id=payload.case_id,
+            entity_key=entity_key,
+            mitre_techniques_json=payload.mitre_techniques,
+            verdict=payload.verdict,
+            confidence_pct=payload.confidence_pct,
+            summary=payload.summary,
+            embedding_json=vec,
+            created_at=now,
+        )
+        session.add(row)
+        event_type = "memory.verdict_stored"
+
     await append_ledger_entry(
         session,
         tenant_id=tenant_id,
-        event_type="memory.verdict_stored",
+        event_type=event_type,
         actor=actor,
         case_id=payload.case_id,
-        payload={"memory_id": mid, "entity_key": row.entity_key, "verdict": row.verdict},
+        payload={
+            "memory_id": row.id,
+            "entity_key": row.entity_key,
+            "verdict": row.verdict,
+            "confidence_pct": row.confidence_pct,
+        },
     )
     await session.commit()
     await session.refresh(row)

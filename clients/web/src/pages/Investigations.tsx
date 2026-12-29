@@ -1,11 +1,31 @@
-import { useCallback, useEffect, useState } from 'react'
-import { apiFetch, CaseItem, formatError, LedgerEntry, LedgerVerification } from '../api'
+import React, { useCallback, useEffect, useState } from 'react'
+import { apiFetch, ApprovalItem, CaseItem, downloadFile, formatError, LedgerEntry, LedgerVerification } from '../api'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { Icon } from '../components/Icons'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 const LIFECYCLE = ['planned', 'investigating', 'verdict', 'closed']
 
-export default function Investigations() {
+interface InvestigationsProps {
+  userRole?: string
+  onNotify?: (msg: string) => void
+  refreshKey?: number
+}
+
+function hypothesisTone(status: string): string {
+  if (status === 'confirmed' || status === 'supported') return 'good'
+  if (status === 'falsified' || status === 'refuted') return 'poor'
+  return ''
+}
+
+function claimTone(status: string): string {
+  if (status === 'verified') return 'good'
+  if (status === 'disputed' || status === 'contradicted') return 'poor'
+  return ''
+}
+
+export default function Investigations({ userRole = 'admin', onNotify, refreshKey = 0 }: InvestigationsProps) {
+  const isReadonly = userRole === 'readonly'
   const [cases, setCases] = useState<CaseItem[]>([])
   const [selected, setSelected] = useState<CaseItem | null>(null)
   const [verify, setVerify] = useState<LedgerVerification | null>(null)
@@ -13,6 +33,28 @@ export default function Investigations() {
   const [loading, setLoading] = useState(true)
   const [replayError, setReplayError] = useState('')
   const [error, setError] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  // Evidence claim form
+  const [claimText, setClaimText] = useState('')
+  const [evidenceRef, setEvidenceRef] = useState('')
+  const [claimStatus, setClaimStatus] = useState<'verified' | 'disputed' | 'unverified'>('verified')
+
+  // Hypothesis reason draft per index
+  const [hypReasons, setHypReasons] = useState<Record<number, string>>({})
+
+  // Verdict form (confidence intentionally blank string -> null -> Not recorded)
+  const [verdictVal, setVerdictVal] = useState('inconclusive')
+  const [confidenceInput, setConfidenceInput] = useState('')
+  const [verdictSummary, setVerdictSummary] = useState('')
+  const [closeCase, setCloseCase] = useState(false)
+
+  // Containment proposal form
+  const [containAction, setContainAction] = useState<'isolate_host' | 'block_ip' | 'disable_user' | 'rtr_exec'>('isolate_host')
+  const [containTarget, setContainTarget] = useState('')
+  const [containReason, setContainReason] = useState('')
+  const [confirmContain, setConfirmContain] = useState(false)
 
   const loadCases = useCallback(() => {
     setLoading(true)
@@ -24,7 +66,10 @@ export default function Investigations() {
       .then(([list, lv]) => {
         setCases(list)
         setVerify(lv)
-        setSelected((prev) => (prev && list.some((c) => c.id === prev.id) ? prev : list[0] ?? null))
+        setSelected((prev) => {
+          if (!prev) return list[0] ?? null
+          return list.find((c) => c.id === prev.id) ?? list[0] ?? null
+        })
       })
       .catch((err) => setError(formatError(err)))
       .finally(() => setLoading(false))
@@ -32,21 +77,147 @@ export default function Investigations() {
 
   useEffect(() => {
     loadCases()
-  }, [loadCases])
+  }, [loadCases, refreshKey])
+
+  const loadReplay = useCallback((caseId: string) => {
+    setReplayError('')
+    apiFetch<LedgerEntry[]>(`/api/v1/cases/${caseId}/replay`)
+      .then(setReplay)
+      .catch((err) => {
+        setReplay([])
+        setReplayError(formatError(err))
+      })
+  }, [])
 
   useEffect(() => {
     if (!selected) {
       setReplay([])
       return
     }
-    setReplayError('')
-    apiFetch<LedgerEntry[]>(`/api/v1/cases/${selected.id}/replay`)
-      .then(setReplay)
-      .catch((err) => {
-        setReplay([])
-        setReplayError(formatError(err))
-      })
+    loadReplay(selected.id)
+  }, [selected?.id, refreshKey, loadReplay])
+
+  useEffect(() => {
+    if (!selected) return
+    setVerdictVal(selected.verdict || 'inconclusive')
+    setConfidenceInput(selected.confidence_pct === null ? '' : `${selected.confidence_pct}`)
+    setVerdictSummary(selected.epistemic_brief.summary || '')
   }, [selected?.id])
+
+  const applyUpdatedCase = (updated: CaseItem, note: string) => {
+    setSelected(updated)
+    setCases((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+    setMsg(note)
+    setError('')
+    onNotify?.(note)
+    loadReplay(updated.id)
+  }
+
+  const handleAddClaim = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await apiFetch<CaseItem>(`/api/v1/cases/${selected.id}/claims`, {
+        method: 'POST',
+        body: JSON.stringify({ claim: claimText, evidence_ref: evidenceRef, status: claimStatus })
+      })
+      setClaimText('')
+      setEvidenceRef('')
+      applyUpdatedCase(updated, 'Added evidence claim and appended to SHA-256 ledger.')
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleHypothesis = async (index: number, status: 'open' | 'confirmed' | 'falsified') => {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await apiFetch<CaseItem>(`/api/v1/cases/${selected.id}/hypotheses/${index}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reason: hypReasons[index] || '' })
+      })
+      applyUpdatedCase(updated, `Hypothesis ${index + 1} marked '${status}'.`)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSubmitVerdict = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    const trimmed = confidenceInput.trim()
+    const parsedConfidence = trimmed === '' ? null : Math.max(0, Math.min(100, Number(trimmed)))
+    try {
+      const updated = await apiFetch<CaseItem>(`/api/v1/cases/${selected.id}/verdict`, {
+        method: 'POST',
+        body: JSON.stringify({
+          verdict: verdictVal,
+          confidence_pct: parsedConfidence,
+          summary: verdictSummary,
+          close_case: closeCase
+        })
+      })
+      const confLabel = parsedConfidence === null ? 'Not recorded' : `${parsedConfidence}%`
+      applyUpdatedCase(
+        updated,
+        `Verdict '${verdictVal}' saved (confidence: ${confLabel}) and synced to Verdict Memory.`
+      )
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleContainment = async () => {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      const apr = await apiFetch<ApprovalItem>(`/api/v1/cases/${selected.id}/containment`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action_type: containAction,
+          target_connector: 'rastrosoc',
+          parameters: { target: containTarget || selected.title },
+          reason: containReason
+        })
+      })
+      setContainTarget('')
+      setContainReason('')
+      const note = `Queued 4-Eyes proposal ${apr.id} (${apr.action_type}). A distinct approver is required.`
+      setMsg(note)
+      onNotify?.(note)
+      loadReplay(selected.id)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExport = async (fmt: 'json' | 'md') => {
+    if (!selected) return
+    setError('')
+    try {
+      await downloadFile(`/api/v1/cases/${selected.id}/export?format=${fmt}`, `${selected.id}.${fmt}`)
+      const note = `Exported ${selected.id}.${fmt}.`
+      setMsg(note)
+      onNotify?.(note)
+    } catch (err) {
+      setError(formatError(err))
+    }
+  }
 
   const activeIdx = selected ? Math.max(0, LIFECYCLE.indexOf(selected.status)) : 0
 
@@ -56,7 +227,7 @@ export default function Investigations() {
         <div>
           <h1 className="vg-page-title">Epistemic Investigations</h1>
           <p className="vg-page-sub">
-            3-column forensic workspace: competing hypotheses, falsification criteria, blind spots, and SHA-256 replay.
+            3-column forensic workspace: competing hypotheses, evidence claims, blind spots, verdict memory, and SHA-256 export.
           </p>
         </div>
         {verify && (
@@ -67,13 +238,20 @@ export default function Investigations() {
         )}
       </div>
 
+      {isReadonly && (
+        <div className="vg-panel no-print" style={{ padding: '9px 12px', fontSize: '0.8125rem', color: 'var(--tx2)' }}>
+          Read-only auditor mode: mutations are disabled (HTTP 403 enforced). Forensic JSON/Markdown export and Print remain available.
+        </div>
+      )}
+
       {error && <StatusBanner tone="error" message={error} onRetry={loadCases} />}
+      {msg && <StatusBanner tone="success" message={msg} />}
 
       {loading && cases.length === 0 ? (
         <LoadingSkeleton label="Loading investigations…" cards={2} rows={4} />
       ) : (
         <div className="grid gap-4 xl:grid-cols-12">
-          <section className="vg-card xl:col-span-3" style={{ padding: '12px', maxHeight: '72vh', overflowY: 'auto' }}>
+          <section className="vg-card xl:col-span-3 no-print" style={{ padding: '12px', maxHeight: '78vh', overflowY: 'auto' }}>
             <h2 className="vg-eyebrow">Cases ({cases.length})</h2>
             {cases.length === 0 ? (
               <p style={{ fontSize: '0.8125rem', color: 'var(--tx3)', margin: 0 }}>Escalate a device in Triage to open a case.</p>
@@ -120,8 +298,24 @@ export default function Investigations() {
               <>
                 <section className="vg-card" style={{ padding: '16px 18px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                    <h2 style={{ margin: 0, fontSize: '1.0625rem', fontWeight: 700, color: 'var(--tx0)' }}>{selected.title}</h2>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--tx3)' }}>{selected.id}</span>
+                    <div>
+                      <h2 style={{ margin: 0, fontSize: '1.0625rem', fontWeight: 700, color: 'var(--tx0)' }}>{selected.title}</h2>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--tx3)', marginTop: '2px' }}>
+                        {selected.id} · Updated {selected.updated_at_wib} · Verdict: {selected.verdict} (Confidence:{' '}
+                        {selected.confidence_pct === null ? 'Not recorded' : `${selected.confidence_pct}%`})
+                      </div>
+                    </div>
+                    <div className="no-print" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleExport('json')}>
+                        Export JSON
+                      </button>
+                      <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleExport('md')}>
+                        Export MD
+                      </button>
+                      <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => window.print()}>
+                        Print / PDF
+                      </button>
+                    </div>
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', margin: '12px 0' }}>
@@ -167,14 +361,105 @@ export default function Investigations() {
                   </h3>
                   <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {selected.epistemic_brief.hypotheses.map((h, idx) => (
-                      <li key={idx} className="vg-panel" style={{ padding: '10px 12px' }}>
-                        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--tx0)' }}>{h.statement}</div>
-                        <div style={{ marginTop: '4px', fontSize: '0.75rem', color: 'var(--fair)' }}>
+                      <li key={idx} className="vg-panel" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' }}>
+                          <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--tx0)', flex: 1 }}>{h.statement}</div>
+                          <span className={`vg-pill ${hypothesisTone(h.status)}`}>{h.status}</span>
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--fair)' }}>
                           Falsified if: {h.falsification_criteria}
                         </div>
+                        {h.reason && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
+                            Note: {h.reason}
+                          </div>
+                        )}
+                        {!isReadonly && (
+                          <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '2px', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              className="vg-input"
+                              aria-label={`Reason for hypothesis ${idx + 1}`}
+                              placeholder="Optional justification"
+                              value={hypReasons[idx] || ''}
+                              onChange={(e) => setHypReasons((r) => ({ ...r, [idx]: e.target.value }))}
+                              style={{ flex: 1, minWidth: '150px', minHeight: '28px', fontSize: '0.75rem' }}
+                            />
+                            <button type="button" disabled={busy} className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleHypothesis(idx, 'confirmed')}>
+                              Confirm
+                            </button>
+                            <button type="button" disabled={busy} className="vg-btn vg-btn-danger" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleHypothesis(idx, 'falsified')}>
+                              Falsify
+                            </button>
+                            <button type="button" disabled={busy} className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleHypothesis(idx, 'open')}>
+                              Reset Open
+                            </button>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
+                </section>
+
+                <section className="vg-card" style={{ padding: '16px 18px' }}>
+                  <h3 className="vg-section-title" style={{ marginBottom: '10px' }}>
+                    Evidence Claims ({selected.epistemic_brief.claims.length})
+                  </h3>
+                  {selected.epistemic_brief.claims.length === 0 ? (
+                    <p style={{ margin: '0 0 10px', fontSize: '0.8125rem', color: 'var(--tx3)' }}>Not recorded</p>
+                  ) : (
+                    <ul style={{ listStyle: 'none', margin: '0 0 12px', padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {selected.epistemic_brief.claims.map((c, idx) => (
+                        <li key={idx} className="vg-panel" style={{ padding: '9px 11px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' }}>
+                          <div>
+                            <div style={{ fontSize: '0.8125rem', color: 'var(--tx0)' }}>{c.claim}</div>
+                            <div style={{ fontSize: '0.6875rem', fontFamily: 'var(--font-mono)', color: 'var(--tx2)', marginTop: '2px' }}>
+                              ref: {c.evidence_ref}
+                            </div>
+                          </div>
+                          <span className={`vg-pill ${claimTone(c.status)}`}>{c.status}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {!isReadonly && (
+                    <form onSubmit={handleAddClaim} className="no-print grid gap-2 md:grid-cols-6">
+                      <input
+                        type="text"
+                        required
+                        className="vg-input md:col-span-3"
+                        aria-label="Evidence claim"
+                        placeholder="Claim statement"
+                        value={claimText}
+                        onChange={(e) => setClaimText(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        required
+                        className="vg-input md:col-span-2"
+                        aria-label="Evidence reference"
+                        placeholder="Evidence ref (e.g. sysmon-evt-4688)"
+                        value={evidenceRef}
+                        onChange={(e) => setEvidenceRef(e.target.value)}
+                      />
+                      <select
+                        className="vg-select"
+                        aria-label="Claim status"
+                        value={claimStatus}
+                        onChange={(e) => setClaimStatus(e.target.value as 'verified' | 'disputed' | 'unverified')}
+                      >
+                        <option value="verified">verified</option>
+                        <option value="disputed">disputed</option>
+                        <option value="unverified">unverified</option>
+                      </select>
+                      <div className="md:col-span-6">
+                        <button type="submit" disabled={busy} className="vg-btn vg-btn-primary" style={{ minHeight: '30px', fontSize: '0.75rem' }}>
+                          Add Evidence Claim
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </section>
 
                 <div className="grid gap-3 md:grid-cols-2">
@@ -200,11 +485,108 @@ export default function Investigations() {
                     )}
                   </section>
                 </div>
+
+                {!isReadonly && (
+                  <div className="grid gap-3 md:grid-cols-2 no-print">
+                    <form onSubmit={handleSubmitVerdict} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <h3 className="vg-section-title">Submit Final Verdict</h3>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '8px' }}>
+                        <div>
+                          <label htmlFor="case-verdict" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Verdict</label>
+                          <select id="case-verdict" className="vg-select" value={verdictVal} onChange={(e) => setVerdictVal(e.target.value)}>
+                            <option value="true_positive">true_positive</option>
+                            <option value="false_positive">false_positive</option>
+                            <option value="benign_true_positive">benign_true_positive</option>
+                            <option value="inconclusive">inconclusive</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="case-conf" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Confidence %</label>
+                          <input
+                            id="case-conf"
+                            type="number"
+                            min={0}
+                            max={100}
+                            className="vg-input"
+                            placeholder="Not recorded"
+                            value={confidenceInput}
+                            onChange={(e) => setConfidenceInput(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <textarea
+                        required
+                        rows={2}
+                        aria-label="Verdict summary"
+                        className="vg-input"
+                        style={{ padding: '8px 11px', minHeight: '58px' }}
+                        placeholder="Summary synced to Verdict Memory (pgvector)…"
+                        value={verdictSummary}
+                        onChange={(e) => setVerdictSummary(e.target.value)}
+                      />
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)' }}>
+                        <input type="checkbox" checked={closeCase} onChange={(e) => setCloseCase(e.target.checked)} />
+                        Close case after verdict
+                      </label>
+                      <button type="submit" disabled={busy} className="vg-btn vg-btn-primary">
+                        Save Verdict &amp; Sync Memory
+                      </button>
+                    </form>
+
+                    <div className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <h3 className="vg-section-title">Propose 4-Eyes Containment</h3>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <div>
+                          <label htmlFor="case-contain-act" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Action</label>
+                          <select
+                            id="case-contain-act"
+                            className="vg-select"
+                            value={containAction}
+                            onChange={(e) => setContainAction(e.target.value as 'isolate_host' | 'block_ip' | 'disable_user' | 'rtr_exec')}
+                          >
+                            <option value="isolate_host">isolate_host</option>
+                            <option value="block_ip">block_ip</option>
+                            <option value="disable_user">disable_user</option>
+                            <option value="rtr_exec">rtr_exec</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="case-contain-target" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Target</label>
+                          <input
+                            id="case-contain-target"
+                            type="text"
+                            className="vg-input"
+                            placeholder="host / IP / user"
+                            value={containTarget}
+                            onChange={(e) => setContainTarget(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <textarea
+                        rows={2}
+                        aria-label="Containment justification"
+                        className="vg-input"
+                        style={{ padding: '8px 11px', minHeight: '58px' }}
+                        placeholder="Justification for 4-Eyes containment reviewers…"
+                        value={containReason}
+                        onChange={(e) => setContainReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !containReason.trim()}
+                        className="vg-btn vg-btn-danger"
+                        onClick={() => setConfirmContain(true)}
+                      >
+                        Propose 4-Eyes Action
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>
 
-          <section className="vg-card xl:col-span-3" style={{ padding: '14px', maxHeight: '72vh', overflowY: 'auto' }}>
+          <section className="vg-card xl:col-span-3" style={{ padding: '14px', maxHeight: '78vh', overflowY: 'auto' }}>
             <h3 className="vg-eyebrow">SHA-256 Ledger Replay ({replay.length})</h3>
             {replayError ? (
               <StatusBanner tone="error" message={replayError} />
@@ -230,6 +612,19 @@ export default function Investigations() {
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmContain}
+        title={`Propose ${containAction} for 4-Eyes review?`}
+        message="This queues a destructive containment proposal bound to this case. You cannot approve your own proposal; two distinct reviewers are required."
+        confirmLabel="Queue Proposal"
+        destructive
+        onCancel={() => setConfirmContain(false)}
+        onConfirm={() => {
+          setConfirmContain(false)
+          void handleContainment()
+        }}
+      />
     </div>
   )
 }
