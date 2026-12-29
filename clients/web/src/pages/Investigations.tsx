@@ -54,6 +54,7 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
 
   // Containment proposal form
   const [containAction, setContainAction] = useState<'isolate_host' | 'block_ip' | 'disable_user' | 'rtr_exec'>('isolate_host')
+  const [containConnector, setContainConnector] = useState('crowdstrike-api')
   const [containTarget, setContainTarget] = useState('')
   const [containReason, setContainReason] = useState('')
   const [confirmContain, setConfirmContain] = useState(false)
@@ -221,8 +222,8 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
         method: 'POST',
         body: JSON.stringify({
           action_type: containAction,
-          target_connector: 'generic_siem',
-          parameters: { target: containTarget || selected.title },
+          target_connector: containConnector,
+          parameters: { target: containTarget || selected.title, device_id: containTarget || undefined },
           reason: containReason
         })
       })
@@ -604,7 +605,7 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
 
                     <div className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       <h3 className="vg-section-title">Propose 4-Eyes Containment</h3>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
                         <div>
                           <label htmlFor="case-contain-act" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Action</label>
                           <select
@@ -620,7 +621,21 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                           </select>
                         </div>
                         <div>
-                          <label htmlFor="case-contain-target" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Target</label>
+                          <label htmlFor="case-contain-conn" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Connector</label>
+                          <select
+                            id="case-contain-conn"
+                            className="vg-select"
+                            value={containConnector}
+                            onChange={(e) => setContainConnector(e.target.value)}
+                          >
+                            <option value="crowdstrike-api">crowdstrike-api</option>
+                            <option value="wazuh">wazuh</option>
+                            <option value="firewall-webhook">firewall-webhook</option>
+                            <option value="generic-siem">generic-siem</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="case-contain-target" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Target / Device ID</label>
                           <input
                             id="case-contain-target"
                             type="text"

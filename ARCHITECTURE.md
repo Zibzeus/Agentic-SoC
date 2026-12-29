@@ -7,9 +7,9 @@
 ```mermaid
 flowchart TB
     subgraph External["External Telemetry & Response Planes"]
-        SIEM["Generic SIEM / REST Pull<br/>(OCSF · ECS · Wazuh · Splunk · JSON)"]
+        SIEM["SIEM / EDR / NDR Pull & Syslog :5514<br/>(CrowdStrike · ExtraHop · Wazuh · Elastic · Splunk · Graylog)"]
         WH["HMAC-SHA256 Webhooks<br/>(±300s Replay Protection)"]
-        TI["Threat Intel / CISA KEV"]
+        TI["Threat Intel<br/>CISA KEV · Abuse.ch Feodo · CINS · Blocklist.de · BYOK"]
     end
 
     subgraph Control["Agentic-Soc Control Plane (Python 3.12 · FastAPI)"]
@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & Event Bus"]
-        PG["PostgreSQL + pgvector<br/>27/27 FORCE RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>28/28 FORCE RLS Tables"]
         NATS["NATS JetStream<br/>(SSE Fan-out)"]
         PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
     end

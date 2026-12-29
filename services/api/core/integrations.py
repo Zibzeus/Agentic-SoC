@@ -29,7 +29,14 @@ from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.bifrost_sync import sync_providers_to_bifrost
 from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry
-from services.api.db.models import AIProviderConfigModel, IntegrationModel, UserModel
+from services.api.core.triage import ingest_finding
+from services.api.db.models import AIProviderConfigModel, FindingModel, IntegrationModel, UserModel
+from services.connectors.pull_adapters import (
+    CONTAINMENT_ADAPTER_IDS,
+    PULL_ADAPTER_IDS,
+    pull_connector_findings,
+    test_connector_connection,
+)
 from services.mcp_runner.main import (
     RemoteMcpRequest,
     StdioMcpRequest,
@@ -277,6 +284,7 @@ async def test_integration(
     now = utc_now()
     latency_ms: int | None = None
 
+    adapter_id = (row.base_id or row.id).lower().strip()
     if row.transport == "stdio":
         cmd = str(cfg.get("command") or "").strip()
         if not cmd:
@@ -284,6 +292,13 @@ async def test_integration(
         else:
             ok = True
             msg = f"Stdio MCP command '{cmd}' validated (sandboxed; never auto-spawned during test)."
+    elif adapter_id in PULL_ADAPTER_IDS or adapter_id in CONTAINMENT_ADAPTER_IDS:
+        t0 = time.monotonic()
+        try:
+            ok, msg = await test_connector_connection(adapter_id, cfg, secrets)
+        except PermissionError as exc:
+            ok, msg = False, f"Blocked by anti-SSRF policy: {exc}"
+        latency_ms = int((time.monotonic() - t0) * 1000)
     elif url:
         # Enforce exact same anti-SSRF allowlist as mcp_runner before making outbound probe.
         try:
@@ -337,6 +352,118 @@ async def test_integration(
         latency_ms=latency_ms,
         tested_at_wib=format_wib(now),
     )
+
+
+async def pull_integration_alerts(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    actor: str,
+    limit: int = 50,
+    nats: Any = None,
+) -> dict[str, Any]:
+    """Pull real alerts/detections from a configured SIEM/EDR/NDR integration and deduplicate into findings."""
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+    adapter_id = (row.base_id or row.id).lower().strip()
+    if adapter_id not in PULL_ADAPTER_IDS:
+        raise ValueError(f"Integration '{integration_id}' ({adapter_id}) does not support alert pulling.")
+
+    cfg = dict(row.config_json or {})
+    secrets = _decrypt_integration_secrets(row)
+    source_id = f"src-int-{re.sub(r'[^a-z0-9._-]', '-', integration_id.lower())[:48]}"
+    source_kind = SourceKind.GENERIC_SIEM if adapter_id == "generic-siem" else SourceKind.WEBHOOK
+    await create_or_update_source(
+        session,
+        tenant_id=tenant_id,
+        payload=SourceConfigCreate(
+            id=source_id,
+            name=row.name,
+            kind=source_kind,
+            config={"integration_id": integration_id, "adapter_id": adapter_id},
+        ),
+    )
+
+    now = utc_now()
+    try:
+        pulled = await pull_connector_findings(
+            adapter_id, cfg, secrets, source_id=source_id, tenant_id=tenant_id, limit=limit
+        )
+    except Exception as exc:
+        row.last_test_at = now
+        row.last_error = str(exc)[:300]
+        row.health_state = SourceHealthState.UNHEALTHY.value
+        await session.commit()
+        raise
+
+    existing_ext = {
+        r[0]
+        for r in (
+            await session.execute(
+                select(FindingModel.external_id).where(
+                    FindingModel.tenant_id == tenant_id,
+                    FindingModel.source_id == source_id,
+                    FindingModel.external_id.is_not(None),
+                )
+            )
+        ).all()
+    }
+    ingested_ids: list[str] = []
+    skipped = 0
+    for finding in pulled:
+        if finding.external_id and finding.external_id in existing_ext:
+            skipped += 1
+            continue
+        created = await ingest_finding(session, payload=finding, actor=actor)
+        ingested_ids.append(created.id)
+        if finding.external_id:
+            existing_ext.add(finding.external_id)
+        if nats is not None:
+            try:
+                await nats.publish_ui_event(tenant_id, "finding.ingested", created.id)
+            except Exception:
+                pass
+
+    row.last_test_at = now
+    row.last_error = None
+    row.health_state = SourceHealthState.HEALTHY.value
+    row.updated_at = now
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="integration.alerts_pulled",
+        actor=actor,
+        payload={
+            "integration_id": integration_id,
+            "adapter_id": adapter_id,
+            "fetched": len(pulled),
+            "ingested": len(ingested_ids),
+            "skipped": skipped,
+        },
+    )
+    await session.commit()
+
+    correlated = 0
+    if ingested_ids:
+        from packages.shared.runtime_config import get_bool_setting
+        if get_bool_setting("auto_case_correlation_enabled", "AUTO_CASE_CORRELATION_ENABLED", True):
+            from services.api.core.correlation import auto_correlate_findings
+            corr = await auto_correlate_findings(session, tenant_id=tenant_id, actor=actor)
+            corr_created = corr.get("created_cases", 0)
+            correlated = len(corr_created) if isinstance(corr_created, list) else int(corr_created or 0)
+
+    return {
+        "integration_id": integration_id,
+        "adapter_id": adapter_id,
+        "source_id": source_id,
+        "fetched": len(pulled),
+        "ingested": len(ingested_ids),
+        "skipped": skipped,
+        "cases_created": correlated,
+        "pulled_at_wib": format_wib(now),
+    }
 
 
 async def import_mcp_json(

@@ -86,6 +86,13 @@ async def test_live_postgres_rls_and_four_eyes() -> None:
         assert p2.status == ApprovalStatus.APPROVED
         ver = await verify_ledger_chain(session, tenant_id=ta)
         assert ver.valid is True
+    # Auto-cleanup temporary RLS test tenants so live DB stays clean
+    async with db.session_maker() as session:
+        for tid in (ta, tb):
+            await set_tenant_rls(session, tid)
+            for tbl in ("decision_ledger", "approvals", "findings", "sources"):
+                await session.execute(text(f"DELETE FROM {tbl} WHERE tenant_id = :tid"), {"tid": tid})
+        await session.commit()
     await db.dispose()
 
 

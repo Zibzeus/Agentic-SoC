@@ -6,8 +6,21 @@ import {
   IntegrationTestResult,
   McpCallResult,
   McpDiscoverResult,
+  PullAlertsResult,
   SecretsRotateResult
 } from '../api'
+
+const PULL_ADAPTER_IDS = new Set([
+  'crowdstrike-api',
+  'extrahop',
+  'wazuh',
+  'elastic-siem',
+  'opensearch',
+  'splunk-selfhosted',
+  'graylog',
+  'azure-sentinel',
+  'generic-siem'
+])
 import ConfirmDialog from '../components/ConfirmDialog'
 import CustomMcpBuilder from '../components/CustomMcpBuilder'
 import { Icon } from '../components/Icons'
@@ -104,6 +117,23 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
     try {
       const res = await apiFetch<IntegrationTestResult>(`/api/v1/integrations/${item.id}/test`, { method: 'POST' })
       notify(`${item.name}: ${res.success ? '✓' : '✗'} ${res.message}`)
+      reload()
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const pullAlerts = async (item: IntegrationItem) => {
+    setBusy(item.id)
+    setError('')
+    try {
+      const res = await apiFetch<PullAlertsResult>(`/api/v1/integrations/${item.id}/pull`, {
+        method: 'POST',
+        body: JSON.stringify({ limit: 50 })
+      })
+      notify(`${item.name}: pulled ${res.fetched} alert(s), +${res.ingested} new, ${res.skipped} duplicate(s), ${res.cases_created} auto-case(s).`)
       reload()
     } catch (err) {
       setError(formatError(err))
@@ -331,6 +361,9 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => openEdit(item)}>Configure</button>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => testItem(item)}>Test</button>
+                          {PULL_ADAPTER_IDS.has((item.base_id || item.id).toLowerCase()) && (
+                            <button type="button" className="vg-btn vg-btn-primary" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id || !item.enabled} onClick={() => pullAlerts(item)}>Pull Alerts</button>
+                          )}
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id || !item.enabled} onClick={() => discoverTools(item)}>Tools</button>
                           <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} disabled={busy === item.id} onClick={() => toggleEnabled(item)}>
                             {item.enabled ? 'Disable' : 'Enable'}

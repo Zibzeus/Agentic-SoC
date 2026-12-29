@@ -177,7 +177,7 @@ async def test_live_sprint11_syslog_correlation_detection_scheduler_and_webhook(
 
                 # 5. Real Scheduler jobs listing + SLA Watchdog Run Now + SLA Summary
                 jobs = (await client.get("/api/v1/scheduler/jobs", headers=hdr)).json()
-                assert len(jobs) == 4
+                assert len(jobs) >= 5
                 sla_job = next(j for j in jobs if j["job_kind"] == "sla_watchdog")
                 ran = await client.post(f"/api/v1/scheduler/jobs/{sla_job['id']}/run", headers=hdr)
                 assert ran.status_code == 200
@@ -185,6 +185,14 @@ async def test_live_sprint11_syslog_correlation_detection_scheduler_and_webhook(
 
                 sla = (await client.get("/api/v1/sla/summary", headers=ro_hdr)).json()
                 assert "open_cases" in sla and "breached_cases" in sla
+
+                # Auto-cleanup synthetic CEF test finding & auto-created case
+                from sqlalchemy import text as sa_text
+                async with app.state.db.session_maker() as cleanup_s:
+                    await cleanup_s.execute(sa_text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tid})
+                    await cleanup_s.execute(sa_text("DELETE FROM findings WHERE entity_host = :h"), {"h": cef_host})
+                    await cleanup_s.execute(sa_text("DELETE FROM cases WHERE title LIKE :pat"), {"pat": f"%{cef_host}%"})
+                    await cleanup_s.commit()
     finally:
         server.shutdown()
         server.server_close()

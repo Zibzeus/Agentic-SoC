@@ -1,14 +1,14 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v0.9.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.9.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v1.0.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
 **Agentic-Soc** is a standalone, **100% SIEM-agnostic**, open-source Agentic SOC Control Plane and Reasoning Engine. It decouples autonomous alert triage, epistemic investigation, 4-Eyes containment governance, FinOps LLM routing, and post-quantum-ready forensic provenance from any specific SIEM, EDR, or data lake.
 
-Connect **any** telemetry source—**OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, or **Generic JSON**—via authenticated REST pull or HMAC-SHA256 webhooks with zero vendor lock-in.
+Connect **any** telemetry source—**CrowdStrike Falcon**, **ExtraHop Reveal(x)**, **Wazuh**, **Elastic ECS**, **OpenSearch**, **Splunk**, **Microsoft Sentinel**, **Graylog**, **OCSF**, **Syslog/CEF/LEEF (:5514)**, or **Generic JSON**—via native REST pull or HMAC-SHA256 webhooks with zero vendor lock-in.
 
 ---
 
@@ -33,7 +33,7 @@ flowchart LR
     end
 
     subgraph Data["Data & Messaging"]
-        PG["PostgreSQL + pgvector<br/>27/27 RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>28/28 RLS Tables"]
         NATS["NATS JetStream<br/>Live SSE Telemetry"]
         BF["Bifrost LLM Gateway<br/>Ollama / Cloud Providers"]
     end

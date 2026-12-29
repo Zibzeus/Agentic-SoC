@@ -477,3 +477,22 @@ class DetectionRuleModel(Base):
     last_matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(String(120), default="system")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class IOCEnrichmentCacheModel(Base):
+    __tablename__ = "ioc_enrichment_cache"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "ioc_type", "ioc_value", "provider", name="uq_ioc_enrich_cache"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    ioc_type: Mapped[str] = mapped_column(String(24))
+    ioc_value: Mapped[str] = mapped_column(String(500), index=True)
+    provider: Mapped[str] = mapped_column(String(48))
+    verdict: Mapped[str] = mapped_column(String(32), default="unknown")
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    raw_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    enriched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

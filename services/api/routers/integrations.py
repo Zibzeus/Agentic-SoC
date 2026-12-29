@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,7 @@ from services.api.core.integrations import (
     import_mcp_json,
     invoke_integration_tool,
     list_integrations,
+    pull_integration_alerts,
     rotate_tenant_secrets,
     save_ai_provider_config,
     save_integration,
@@ -114,6 +115,37 @@ async def api_test_integration(
         return await test_integration(session, tenant_id=actor.tenant_id, integration_id=integration_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class IntegrationPullRequest(BaseModel):
+    limit: int = 50
+
+
+@router.post("/integrations/{integration_id}/pull", dependencies=_WRITE_ROLES)
+async def api_pull_integration_alerts(
+    integration_id: str,
+    request: Request,
+    req: IntegrationPullRequest | None = None,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await pull_integration_alerts(
+            session,
+            tenant_id=actor.tenant_id,
+            integration_id=integration_id,
+            actor=actor.username,
+            limit=(req.limit if req else 50),
+            nats=getattr(request.app.state, "nats", None),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Pull failed: {exc}") from exc
 
 
 @router.post("/integrations/{integration_id}/discover", dependencies=_WRITE_ROLES)
