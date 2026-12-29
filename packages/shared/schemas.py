@@ -175,14 +175,18 @@ class TriageActionRequest(BaseModel):
 class HypothesisItem(BaseModel):
     statement: str
     falsification_criteria: str
-    status: str = Field(default="open", pattern="^(open|supported|refuted|inconclusive)$")
+    status: str = Field(
+        default="open",
+        pattern="^(open|confirmed|falsified|supported|refuted|inconclusive)$",
+    )
+    reason: str = ""
     supporting_evidence: list[str] = Field(default_factory=list)
     contradicting_evidence: list[str] = Field(default_factory=list)
 
 
 class ClaimVerification(BaseModel):
     claim: str
-    status: str = Field(default="unverified", pattern="^(verified|contradicted|unverified)$")
+    status: str = Field(default="unverified", pattern="^(verified|disputed|contradicted|unverified)$")
     evidence_ref: str = NOT_RECORDED
 
 
@@ -218,6 +222,33 @@ class CaseUpdate(BaseModel):
     status: CaseStatus | None = None
     severity: Severity | None = None
     assigned_to: str | None = None
+
+
+class CaseEvidenceClaimCreate(BaseModel):
+    claim: str = Field(min_length=1, max_length=1000)
+    evidence_ref: str = Field(min_length=1, max_length=500)
+    status: str = Field(default="verified", pattern="^(verified|disputed|unverified)$")
+
+
+class CaseHypothesisUpdate(BaseModel):
+    status: str = Field(pattern="^(open|confirmed|falsified)$")
+    reason: str = Field(default="", max_length=500)
+
+
+class CaseVerdictSubmit(BaseModel):
+    verdict: str = Field(pattern="^(true_positive|false_positive|benign_true_positive|inconclusive)$")
+    confidence_pct: int | None = Field(default=None, ge=0, le=100)
+    summary: str = Field(min_length=1, max_length=4000)
+    close_case: bool = False
+    entity_key: str | None = None
+    mitre_techniques: list[str] = Field(default_factory=list)
+
+
+class CaseContainmentPropose(BaseModel):
+    action_type: str = Field(pattern="^(isolate_host|block_ip|disable_user|rtr_exec)$")
+    target_connector: str = "rastrosoc"
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(min_length=1, max_length=1000)
 
 
 class CaseRead(BaseModel):
@@ -273,6 +304,7 @@ class ApprovalRead(BaseModel):
     required_approvals: int
     status: ApprovalStatus
     requested_by: str
+    proposer_id: str | None = None
     approvers: list[str]
     rejected_by: str | None = None
     reason: str

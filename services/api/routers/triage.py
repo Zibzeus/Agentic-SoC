@@ -6,12 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.nats_client import SUBJECT_FINDING_INGESTED
-from packages.shared.schemas import DeviceTriageRow, FindingCreate, FindingRead, TriageActionRequest
+from packages.shared.schemas import DeviceTriageRow, FindingCreate, FindingRead, Role, TriageActionRequest
 from services.api.core.triage import apply_triage_action, build_device_triage, ingest_finding, list_findings
 from services.api.db.models import SourceModel
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1", tags=["triage"])
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
 
 
 @router.get("/findings", response_model=list[FindingRead])
@@ -44,6 +50,7 @@ async def api_create_finding(
             "autonomy_tier": source.autonomy_tier,
         },
     )
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", created.id)
     return created
 
 
@@ -69,7 +76,12 @@ async def api_triage_queue(
 @router.post("/triage/actions")
 async def api_triage_action(
     req: TriageActionRequest,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict:
-    return await apply_triage_action(session, tenant_id=actor.tenant_id, req=req, actor=actor.username)
+    result = await apply_triage_action(session, tenant_id=actor.tenant_id, req=req, actor=actor.username)
+    await request.app.state.nats.publish_ui_event(
+        actor.tenant_id, "case.updated", result.get("case_id") or req.entity_key
+    )
+    return result

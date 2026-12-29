@@ -255,6 +255,7 @@ def _to_approval_read(row: ApprovalModel) -> ApprovalRead:
         required_approvals=row.required_approvals,
         status=ApprovalStatus(row.status),
         requested_by=row.requested_by,
+        proposer_id=row.proposer_id,
         approvers=list(row.approvers_json or []),
         rejected_by=row.rejected_by,
         reason=row.reason,
@@ -270,6 +271,7 @@ async def create_approval_request(
     tenant_id: str,
     req: ApprovalRequestCreate,
     actor: str,
+    proposer_id: str | None = None,
 ) -> ApprovalRead:
     destructive = req.action_type.lower() in DESTRUCTIVE_ACTIONS
     required = 2 if destructive else 1
@@ -286,6 +288,7 @@ async def create_approval_request(
         required_approvals=required,
         status=ApprovalStatus.PENDING.value,
         requested_by=actor or req.requested_by,
+        proposer_id=proposer_id,
         approvers_json=[],
         reason=req.reason,
         created_at=utc_now(),
@@ -304,6 +307,7 @@ async def create_approval_request(
             "destructive": destructive,
             "required_approvals": required,
             "target_connector": req.target_connector,
+            "proposer_id": proposer_id,
         },
     )
     await session.commit()
@@ -333,6 +337,7 @@ async def decide_approval(
     decision_req: ApprovalDecisionRequest,
     actor: str,
     actor_role: str,
+    actor_id: str | None = None,
 ) -> ApprovalRead:
     if actor_role not in FOUR_EYES_APPROVER_ROLES:
         raise ApprovalPolicyError(
@@ -343,8 +348,10 @@ async def decide_approval(
         raise LookupError(f"Approval '{approval_id}' not found")
     if row.status != ApprovalStatus.PENDING.value:
         raise ApprovalPolicyError(f"Approval '{approval_id}' is already {row.status}.")
-    if actor == row.requested_by:
-        raise ApprovalPolicyError("Self-approval is forbidden.")
+    if actor == row.requested_by or (actor_id and row.proposer_id and actor_id == row.proposer_id):
+        raise ApprovalPolicyError(
+            "4-Eyes separation of duties violated: proposer cannot approve their own containment request."
+        )
 
     approvers = list(row.approvers_json or [])
     if decision_req.decision == "reject":

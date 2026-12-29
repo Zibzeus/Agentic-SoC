@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.schemas import EvalRunRead, EvalRunRequest, EvalScenarioRead, Role
@@ -46,7 +46,10 @@ async def api_list_eval_runs(
     dependencies=[Depends(require_roles(Role.ADMIN.value, Role.TIER2_ANALYST.value))],
 )
 async def api_seed_mock_siem(
+    request: Request,
     actor: AuthContext = Depends(get_current_actor),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict:
-    return await seed_mock_siem_fleet(session, tenant_id=actor.tenant_id, actor=actor.username)
+    result = await seed_mock_siem_fleet(session, tenant_id=actor.tenant_id, actor=actor.username)
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", "mock-seed")
+    return result

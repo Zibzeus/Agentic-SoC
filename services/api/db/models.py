@@ -140,6 +140,7 @@ class ApprovalModel(Base):
     required_approvals: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
     requested_by: Mapped[str] = mapped_column(String(120))
+    proposer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     approvers_json: Mapped[list] = mapped_column(JSON, default=list)
     rejected_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reason: Mapped[str] = mapped_column(Text, default="")

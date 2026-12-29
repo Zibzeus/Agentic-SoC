@@ -737,3 +737,43 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  html,
+  body,
+  #root,
+  .vg-shell,
+  .vg-main-col,
+  .vg-workspace {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0b0f19 !important;
+    padding: 0 !important;
+  }
+
+  .vg-sidebar,
+  .vg-topbar,
+  .vg-copilot,
+  .no-print,
+  .skip-link {
+    display: none !important;
+  }
+
+  .vg-card,
+  .vg-panel {
+    background: #ffffff !important;
+    color: #0b0f19 !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    break-inside: avoid;
+  }
+
+  .vg-pill {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-color: #94a3b8 !important;
+  }
+}

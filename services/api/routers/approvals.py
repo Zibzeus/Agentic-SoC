@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.schemas import (
@@ -11,6 +11,7 @@ from packages.shared.schemas import (
     ApprovalRequestCreate,
     LedgerEntryRead,
     LedgerVerificationResult,
+    Role,
 )
 from services.api.core.governance import (
     ApprovalPolicyError,
@@ -20,9 +21,17 @@ from services.api.core.governance import (
     list_ledger_entries,
     verify_ledger_chain,
 )
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1", tags=["governance"])
+
+PROPOSER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
+APPROVER_ROLES = (Role.ADMIN.value, Role.CONTAINMENT_APPROVER.value)
 
 
 @router.get("/approvals", response_model=list[ApprovalRead])
@@ -37,17 +46,27 @@ async def api_list_approvals(
 @router.post("/approvals", response_model=ApprovalRead, status_code=status.HTTP_201_CREATED)
 async def api_create_approval(
     req: ApprovalRequestCreate,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*PROPOSER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> ApprovalRead:
-    return await create_approval_request(session, tenant_id=actor.tenant_id, req=req, actor=actor.username)
+    created = await create_approval_request(
+        session,
+        tenant_id=actor.tenant_id,
+        req=req,
+        actor=actor.username,
+        proposer_id=actor.user_id,
+    )
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "approval.updated", created.id)
+    return created
 
 
 @router.post("/approvals/{approval_id}/decide", response_model=ApprovalRead)
 async def api_decide_approval(
     approval_id: str,
     decision_req: ApprovalDecisionRequest,
-    actor: AuthContext = Depends(get_current_actor),
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*APPROVER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> ApprovalRead:
     if actor.actor_type != "human":
@@ -56,18 +75,21 @@ async def api_decide_approval(
             detail="Automated agents cannot approve or reject containment actions.",
         )
     try:
-        return await decide_approval(
+        updated = await decide_approval(
             session,
             approval_id=approval_id,
             tenant_id=actor.tenant_id,
             decision_req=decision_req,
             actor=actor.username,
             actor_role=actor.role,
+            actor_id=actor.user_id,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ApprovalPolicyError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "approval.updated", updated.id)
+    return updated
 
 
 @router.get("/ledger", response_model=list[LedgerEntryRead])

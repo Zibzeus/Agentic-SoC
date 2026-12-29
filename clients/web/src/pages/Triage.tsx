@@ -21,7 +21,13 @@ function sevPill(sev: string): string {
   return ''
 }
 
-export default function Triage({ onNotify }: { onNotify?: (msg: string) => void }) {
+export default function Triage({
+  onNotify,
+  refreshKey = 0
+}: {
+  onNotify?: (msg: string) => void
+  refreshKey?: number
+}) {
   const [mode, setMode] = useState<'devices' | 'queue'>('devices')
   const [bucket, setBucket] = useState<(typeof BUCKETS)[number]>('all')
   const [devices, setDevices] = useState<DeviceTriageRow[]>([])
@@ -47,7 +53,7 @@ export default function Triage({ onNotify }: { onNotify?: (msg: string) => void 
 
   useEffect(() => {
     reload()
-  }, [reload])
+  }, [reload, refreshKey])
 
   const visibleDevices = useMemo(() => {
     if (bucket === 'all') return devices
