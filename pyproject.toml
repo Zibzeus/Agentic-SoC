@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentic-soc"
-version = "0.5.0"
+version = "0.6.0"
 description = "Standalone SIEM-agnostic AGPL-3.0 Agentic SOC Platform"
 readme = "README.md"
 license = { file = "LICENSE" }

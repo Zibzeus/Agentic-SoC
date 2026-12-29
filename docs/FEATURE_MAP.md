@@ -1,0 +1,37 @@
+# Agentic-Soc Feature Map
+
+Canonical repeatable verification map following **Lauren Poteto Rules (#3: Make verification repeatable)**.
+Every user-visible page links directly to its API surface, backend module, RLS database tables, and verification gate.
+
+| UI Page (`clients/web`) | Primary API Endpoints | Core Backend Module(s) | PostgreSQL RLS Tables | Primary Test / Check |
+|---|---|---|---|---|
+| **Mission Control** | `GET /api/v1/sources`, `/findings`, `/cases`, `/approvals`, `/integration-health`, `/install-readiness` | `services/api/core/federation.py` | `sources`, `findings`, `cases`, `approvals` | `test_api_and_mcp.py`, CDP `Mission Control` |
+| **Triage** | `GET /api/v1/triage/devices`, `/triage/queue`, `POST /api/v1/triage/action` | `services/api/core/triage.py` | `findings`, `device_triage_states` | `test_triage_epistemic.py` |
+| **Investigations** (Brief + **Attack Graph**) | `GET/POST/PATCH /api/v1/cases`, `/brief`, `/claims`, `/hypotheses/{idx}`, `/verdict`, `/containment`, `/export`, `/replay`, `/graph` | `services/api/core/cases.py`, `graph.py` | `cases`, `findings`, `decision_ledger`, `verdict_memory`, `approvals` | `test_sprint2_ops.py`, `test_sprint4_pqc_identity.py`, `test_sprint6_workflow_graph_ops.py` |
+| **Approvals (4-Eyes)** | `GET/POST /api/v1/approvals`, `POST /{id}/decide`, `POST /{id}/dispatch` | `services/api/core/governance.py` | `approvals`, `decision_ledger` | `test_governance.py`, `test_sprint3_security_exec.py` |
+| **Deep Hunt & FinOps** | `GET/POST /api/v1/hunts/deep`, `GET /api/v1/finops/summary`, `GET/PUT /api/v1/finops/policy` | `services/api/core/deep_hunt.py` | `deep_hunts`, `llm_usage_ledger`, `finops_policies` | `test_phase2_hunt_evals.py`, `test_sprint5_agnostic_finops.py` |
+| **Learning & TI** | `GET /api/v1/memory/recall`, `GET/POST /api/v1/threat-intel/iocs`, `POST /api/v1/threat-intel/resweep` | `services/api/core/memory.py`, `threat_intel.py` | `verdict_memory`, `iocs`, `ti_resweep_matches` | `test_memory_and_resweep.py` |
+| **Integrations & MCP** (+ **Webhook Ingest**) | `GET/POST/PUT/DELETE /api/v1/integrations`, `/test`, `/discover`, `/call`, `POST /api/v1/ingest/webhook/{source_id}`, `POST /api/v1/sources/{id}/webhook-secret`, `/mcp` | `services/api/core/integrations.py`, `services/connectors/siem_generic.py`, `services/mcp_runner/main.py` | `integrations`, `sources`, `findings` | `test_integrations_hub.py`, `test_sprint3_security_exec.py`, `test_sprint5_agnostic_finops.py` |
+| **AI Models (Bifrost)** | `GET/PUT /api/v1/ai/providers`, `GET/PUT /api/v1/finops/policy` | `services/api/core/integrations.py`, `deep_hunt.py` | `ai_provider_configs`, `finops_policies`, `llm_usage_ledger` | `test_integrations_hub.py`, `test_sprint5_agnostic_finops.py` |
+| **Security & Identity** | `GET /api/v1/security/pqc-posture`, `GET/POST/PATCH/DELETE /api/v1/auth/users`, `/totp/*` | `services/api/routers/security.py`, `auth.py`, `packages/shared/pqc.py`, `crypto.py` | `users`, `integrations`, `ai_provider_configs` | `test_sprint4_pqc_identity.py` |
+| **Agents & Swarms** (4 tabs + **Skills Catalog / `SKILL.md` Importer**) | `GET/POST /api/v1/workflows/*`, `/runs/*`, `/agents/custom/*`, `/skills/*`, `/skills/catalog`, `/skills/preview`, `/skills/import`, `/skills/{id}/audit`, `/swarms/*` | `services/api/core/workflows.py`, `agents_swarm.py`, `skill_supply_chain.py`, `services/agent_runtime/worker.py` | `workflow_runs`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `approvals` | `test_sprint6_workflow_graph_ops.py`, `test_sprint7_agents_swarm_config.py`, `test_sprint8_skills_supply_chain.py` |
+| **Platform Config** | `GET/PUT /api/v1/settings`, `POST /api/v1/settings/reset`, `GET /api/v1/settings/runtime-effective` | `services/api/core/settings.py`, `packages/shared/runtime_config.py` | `platform_settings`, `decision_ledger` | `test_sprint7_agents_swarm_config.py` |
+| **Evals & Mock SIEM** | `GET /api/v1/evals/scenarios`, `POST /api/v1/evals/run`, `GET /api/v1/evals/runs`, `POST /api/v1/evals/mock-seed` | `services/api/core/evals.py` | `eval_runs`, `sources`, `findings` | `test_phase2_hunt_evals.py` |
+
+## Cross-Cutting Endpoints & CLI Tools
+
+- **SSE Stream:** `GET /api/v1/stream/events` (Bearer JWT, unbuffered Nginx proxy `/api/v1/stream/`)
+- **Prometheus Metrics:** `GET /metrics` (fail-closed HTTP `401`; accepts `X-Metrics-Token`, `X-Agent-Internal-Token`, or Bearer JWT)
+- **Health:** `GET /healthz` (`http://10.100.31.12:7100/healthz` on LAN, `http://127.0.0.1:7101/healthz` local)
+- **Offline Bundle Verifier:** `python3 tools/verify_bundle.py <case-bundle.json>` (3 layers: canonical SHA-256/SHA3-512, ledger chain, ML-DSA-65)
+- **Encrypted Backup/Restore:** `python3 tools/backup_restore.py backup|verify|restore` (`.asocbak`, AES-256-GCM + PBKDF2-HMAC-SHA512)
+
+## Repeatable Verification Suite
+
+```bash
+.venv/bin/ruff check .
+docker exec -e RUN_LIVE_INTEGRATION=1 agentic-soc-api-1 pytest -v
+cd clients/web && npm run build
+npx -y github:dabit3/deslop --base main -v
+curl -sS http://10.100.31.12:7100/healthz
+```

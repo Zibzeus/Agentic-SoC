@@ -1,7 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v0.5.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.5.0)
+[![Release](https://img.shields.io/badge/Release-v0.6.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.6.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -73,6 +73,7 @@ flowchart LR
 | **Custom Agents, Skills & Agent Swarm** | 4-tab **Agents & Swarms** console backed by PostgreSQL RLS: CRUD Custom Agents, reusable SOC Skills Library (attach/detach per agent), and parallel **Agent Swarms** (Coordinator + 2–6 specialists) with budget/round caps. |
 | **Web Runtime Platform Config** | Admin-only **Platform Config** UI to flip 11 live flags (`CONTAINMENT_DRY_RUN`, `MCP_STDIO_ENABLED`, `PQC_HYBRID_ENVELOPE`, `MCP_ALLOWED_HOSTS`, `SWARM_MAX_AGENTS`, `CORS_ALLOWED_ORIGINS`, etc.) without editing code or restarting containers, synced instantly to `mcp-runner` and audited in the SHA-256 ledger. |
 | **LAN Publishing Gateway** | Nginx gateway binds `0.0.0.0:7100` (`WEB_BIND_HOST`) for team LAN access while PostgreSQL, NATS, Bifrost, `mcp-runner`, and direct API stay isolated on `127.0.0.1`. |
+| **Curated SOC Skills, `SKILL.md` Importer & Security Auditor** | 8 curated SOC skills (inspired by **Agentic Awesome Skills** & **Lauren Poteto Rules**), strict HTTPS GitHub-only `SKILL.md` importer with plan preview, automated prompt-injection / 4-Eyes-bypass / exfil / shell-pipe blocker, and repeatable [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md). |
 
 ---
 
@@ -259,7 +260,7 @@ BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py restore \
 Navigate to **Agents & Swarms** (4 tabs, backed by PostgreSQL RLS):
 1. **Workflows & Runs:** Execute declarative `WORKFLOW.md` playbooks with 4-Eyes HITL pause/resume and Live Run Timeline.
 2. **Custom Agents:** Auto-seeds the 6 built-in SOC agents; create/edit/delete custom agents (`L1`/`L2`/`L3`, autonomy cap, model override, tools, system prompt) and attach/detach reusable **Skills** per agent (`PUT /api/v1/agents/custom/{id}/skills`).
-3. **Skills Library:** Auto-seeds 6 starter SOC skills (`mitre-attack-mapper`, `ioc-enrichment`, `epistemic-falsifier`, `kql-spl-query-builder`, `malware-triage`, `executive-brief-writer`); create, edit, enable/disable, or delete custom skills (`/api/v1/skills`).
+3. **Skills Library:** Auto-seeds 6 starter SOC skills plus **8 Curated SOC Skills** (`evidence-first-verification`, `ai-agent-security`, `agent-skill-security-audit`, `api-security-triage`, `incident-response-commander`, `sigma-yara-rule-drafter`, `active-directory-defense`, `cloud-iam-forensics`). Supports importing `SKILL.md` via paste or HTTPS GitHub URL (`POST /api/v1/skills/preview` → `/import`) with an automated **Skill Security Auditor** blocking prompt injection, 4-Eyes bypasses, secret exfiltration, and `curl|sh`. See [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) for the canonical UI ↔ API ↔ RLS verification map.
 4. **Agent Swarms:** Assemble a **Coordinator** plus 2–6 specialist agents (`/api/v1/swarms`), launch parallel runs against any Case or Finding (`POST /api/v1/swarms/{id}/run`), and inspect each specialist's output, applied skills, and the Coordinator's epistemic synthesis.
 
 ---

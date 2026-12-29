@@ -12,6 +12,8 @@ governance invariants from the following open-source projects:
 | **AiSOC** | `https://github.com/beenuar/AiSOC` | AGPL-3.0 | Alert fusion into entity-centric incidents, replayable decision ledger, retrospective Threat Intel / CISA KEV re-sweep over historical findings. |
 | **Wazuh-Autopilot** | `https://github.com/alokemajumder/Wazuh-Autopilot` | MIT | Tiered autonomy policies, air-gapped Ollama/cloud provider flexibility, structured agent evaluation & mock-mode design. |
 | **Tracecat** | `https://github.com/TracecatHQ/tracecat` | AGPL-3.0 | Sandboxed playbook execution & visual workflow orchestration concepts. |
+| **Agentic Awesome Skills (AAS)** | `https://github.com/sickn33/agentic-awesome-skills` | MIT (code) / CC BY 4.0 (docs) | `SKILL.md` frontmatter convention, plan-preview-before-install pattern, and curated SOC skill catalog inspiration. |
+| **Lauren Poteto Rules** | `https://github.com/unicodef1wn/lauren-poteto-rules` | MIT | Engineering discipline for coding agents: evidence-first verification, repeatable Feature Map (`docs/FEATURE_MAP.md`), durable constraints, and skill evaluation. |
 
 ## Third-Party Runtime Dependencies
 

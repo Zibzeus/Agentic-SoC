@@ -86,6 +86,8 @@ flowchart TB
 | Custom Agents, Skills Library & Parallel Agent Swarms | Agentic-Soc | Shipped |
 | Web Runtime Platform Config (Live Sync to `mcp-runner`) | Agentic-Soc | Shipped |
 | LAN Gateway Publishing (`0.0.0.0:7100`, Internal Ports `127.0.0.1`) | Agentic-Soc | Shipped |
+| `SKILL.md` Importer, Curated SOC Catalog & Skill Security Auditor | Agentic Awesome Skills (MIT) / Lauren Poteto Rules (MIT) | Shipped |
+| Canonical Verification Feature Map (`docs/FEATURE_MAP.md`) | Lauren Poteto Rules (MIT) | Shipped |
 
 ## Database Tables (All 22 Tenant Tables RLS-Enforced)
 

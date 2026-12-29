@@ -10,16 +10,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.schemas import Role
 from services.api.core.agents_swarm import (
+    audit_existing_skill,
     create_custom_agent,
     create_skill,
     create_swarm,
     delete_custom_agent,
     delete_skill,
     delete_swarm,
+    import_skill,
+    list_curated_catalog,
     list_custom_agents,
     list_skills,
     list_swarm_runs,
     list_swarms,
+    preview_skill_import,
     run_agent_swarm,
     set_agent_skills,
     update_custom_agent,
@@ -45,6 +49,12 @@ class SkillPayload(BaseModel):
     instructions: str = ""
     required_tools: list[str] = Field(default_factory=list)
     enabled: bool = True
+
+
+class SkillImportPayload(BaseModel):
+    raw_markdown: str | None = None
+    github_url: str | None = None
+    catalog_slug: str | None = None
 
 
 class AgentPayload(BaseModel):
@@ -91,6 +101,55 @@ async def api_list_skills(
     return await list_skills(session, tenant_id=actor.tenant_id)
 
 
+@router.get("/skills/catalog")
+async def api_list_skill_catalog(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    return await list_curated_catalog(session, tenant_id=actor.tenant_id)
+
+
+@router.post("/skills/preview")
+async def api_preview_skill_import(
+    payload: SkillImportPayload,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+) -> dict[str, Any]:
+    try:
+        return await preview_skill_import(
+            raw_markdown=payload.raw_markdown,
+            github_url=payload.github_url,
+            catalog_slug=payload.catalog_slug,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Skill fetch failed: {exc}") from exc
+
+
+@router.post("/skills/import", status_code=status.HTTP_201_CREATED)
+async def api_import_skill(
+    payload: SkillImportPayload,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        res = await import_skill(
+            session,
+            tenant_id=actor.tenant_id,
+            actor=actor.username,
+            raw_markdown=payload.raw_markdown,
+            github_url=payload.github_url,
+            catalog_slug=payload.catalog_slug,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Skill import failed: {exc}") from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "agent.updated", res["skill"]["id"])
+    return res
+
+
 @router.post("/skills", status_code=status.HTTP_201_CREATED)
 async def api_create_skill(
     payload: SkillPayload,
@@ -98,9 +157,24 @@ async def api_create_skill(
     actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:
-    created = await create_skill(session, tenant_id=actor.tenant_id, data=payload.model_dump(), actor=actor.username)
+    try:
+        created = await create_skill(session, tenant_id=actor.tenant_id, data=payload.model_dump(), actor=actor.username)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await request.app.state.nats.publish_ui_event(actor.tenant_id, "agent.updated", created["id"])
     return created
+
+
+@router.post("/skills/{skill_id}/audit")
+async def api_audit_skill(
+    skill_id: str,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await audit_existing_skill(session, tenant_id=actor.tenant_id, skill_id=skill_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.put("/skills/{skill_id}")
@@ -115,6 +189,8 @@ async def api_update_skill(
         updated = await update_skill(session, tenant_id=actor.tenant_id, skill_id=skill_id, data=payload, actor=actor.username)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await request.app.state.nats.publish_ui_event(actor.tenant_id, "agent.updated", skill_id)
     return updated
 

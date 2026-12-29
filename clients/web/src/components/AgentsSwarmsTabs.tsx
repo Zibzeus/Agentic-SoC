@@ -1,12 +1,15 @@
-import React, { useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import {
   AgentSkillItem,
   AgentSwarmItem,
   apiFetch,
   CaseItem,
+  CuratedSkillItem,
   CustomAgentItem,
   Finding,
   formatError,
+  SkillAuditResult,
+  SkillPreviewResponse,
   SwarmRunItem
 } from '../api'
 import { Icon } from './Icons'
@@ -223,7 +226,22 @@ export function SkillsLibraryPanel({
   const [description, setDescription] = useState('')
   const [instructions, setInstructions] = useState('')
   const [toolsCsv, setToolsCsv] = useState('')
+  const [catalog, setCatalog] = useState<CuratedSkillItem[]>([])
+  const [importUrl, setImportUrl] = useState('')
+  const [importMd, setImportMd] = useState('')
+  const [preview, setPreview] = useState<SkillPreviewResponse | null>(null)
+  const [auditMap, setAuditMap] = useState<Record<string, SkillAuditResult>>({})
   const [busy, setBusy] = useState(false)
+
+  const loadCatalog = useCallback(() => {
+    apiFetch<CuratedSkillItem[]>('/api/v1/skills/catalog')
+      .then(setCatalog)
+      .catch((err) => onError(formatError(err)))
+  }, [onError])
+
+  useEffect(() => {
+    loadCatalog()
+  }, [loadCatalog, skills.length])
 
   const createSkill = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -247,6 +265,78 @@ export function SkillsLibraryPanel({
       setToolsCsv('')
       onNotify(`Created skill '${created.name}'.`)
       onReload()
+    } catch (err) {
+      onError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const installCatalogSkill = async (slug: string, label: string) => {
+    setBusy(true)
+    onError('')
+    try {
+      const res = await apiFetch<{ skill: AgentSkillItem; already_installed: boolean }>('/api/v1/skills/import', {
+        method: 'POST',
+        body: JSON.stringify({ catalog_slug: slug })
+      })
+      onNotify(res.already_installed ? `Skill '${label}' is already installed.` : `Installed curated skill '${label}'.`)
+      onReload()
+      loadCatalog()
+    } catch (err) {
+      onError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runPreview = async () => {
+    setBusy(true)
+    onError('')
+    setPreview(null)
+    try {
+      const body = importUrl.trim() ? { github_url: importUrl.trim() } : { raw_markdown: importMd }
+      const res = await apiFetch<SkillPreviewResponse>('/api/v1/skills/preview', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+      setPreview(res)
+    } catch (err) {
+      onError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmImport = async () => {
+    if (!preview || !preview.audit.passed) return
+    setBusy(true)
+    onError('')
+    try {
+      const body = importUrl.trim() ? { github_url: importUrl.trim() } : { raw_markdown: importMd }
+      const res = await apiFetch<{ skill: AgentSkillItem }>('/api/v1/skills/import', {
+        method: 'POST',
+        body: JSON.stringify(body)
+      })
+      setPreview(null)
+      setImportUrl('')
+      setImportMd('')
+      onNotify(`Imported skill '${res.skill.name}' after security audit.`)
+      onReload()
+      loadCatalog()
+    } catch (err) {
+      onError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const auditSkill = async (s: AgentSkillItem) => {
+    setBusy(true)
+    onError('')
+    try {
+      const res = await apiFetch<SkillAuditResult>(`/api/v1/skills/${encodeURIComponent(s.id)}/audit`, { method: 'POST' })
+      setAuditMap((prev) => ({ ...prev, [s.id]: res }))
     } catch (err) {
       onError(formatError(err))
     } finally {
@@ -285,10 +375,87 @@ export function SkillsLibraryPanel({
     }
   }
 
+  const verdictTone = (v: string) => (v === 'pass' ? 'good' : v === 'warn' ? 'fair' : 'poor')
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <section className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+          <h2 className="vg-section-title">Curated SOC Skills Catalog</h2>
+          <span className="vg-pill ac">AAS + lauren-poteto-rules · MIT</span>
+        </div>
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          {catalog.map((c) => (
+            <article key={c.slug} className="vg-panel" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', alignItems: 'flex-start' }}>
+                <strong style={{ fontSize: '0.8rem', color: 'var(--tx0)' }}>{c.name}</strong>
+                <span className="vg-pill" style={{ fontSize: '0.65rem' }}>{c.category}</span>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--tx2)' }}>{c.description}</p>
+              <div style={{ fontSize: '0.65rem', fontFamily: 'var(--font-mono)', color: 'var(--tx3)' }}>{c.origin}</div>
+              <div style={{ marginTop: 'auto' }}>
+                {c.installed ? (
+                  <span className="vg-pill good">Installed</span>
+                ) : (
+                  <button type="button" disabled={busy} className="vg-btn vg-btn-primary" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => installCatalogSkill(c.slug, c.name)}>
+                    1-Click Install
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+          <h2 className="vg-section-title">Import SKILL.md (Security Audit &amp; Plan Preview)</h2>
+          <span className="vg-pill fair">GitHub HTTPS Only · 128 KB Cap</span>
+        </div>
+        <input
+          className="vg-input font-mono"
+          type="url"
+          placeholder="https://github.com/unicodef1wn/lauren-poteto-rules/blob/main/SKILL.md"
+          value={importUrl}
+          onChange={(e) => setImportUrl(e.target.value)}
+        />
+        <textarea
+          className="vg-input font-mono"
+          rows={3}
+          placeholder="Or paste raw SKILL.md (YAML frontmatter + Markdown body)…"
+          value={importMd}
+          onChange={(e) => setImportMd(e.target.value)}
+        />
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" disabled={busy || (!importUrl.trim() && !importMd.trim())} className="vg-btn" onClick={runPreview}>
+            Audit &amp; Preview Plan
+          </button>
+          {preview && (
+            <button type="button" disabled={busy || !preview.audit.passed} className="vg-btn vg-btn-primary" onClick={confirmImport}>
+              Confirm Import
+            </button>
+          )}
+        </div>
+        {preview && (
+          <div className="vg-panel" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+              <span className={`vg-pill ${verdictTone(preview.audit.verdict)}`}>
+                Audit: {preview.audit.verdict} (risk {preview.audit.risk_score}/100)
+              </span>
+              <strong>{preview.parsed.name}</strong>
+              <span className="font-mono" style={{ color: 'var(--tx3)' }}>{preview.parsed.category} · {preview.source_ref}</span>
+            </div>
+            {preview.audit.findings.map((f, idx) => (
+              <div key={idx} style={{ color: f.severity === 'critical' ? 'var(--poor)' : 'var(--fair)' }}>
+                [{f.severity}] {f.category}: {f.message} {f.evidence && <code className="font-mono">({f.evidence})</code>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <form onSubmit={createSkill} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <h2 className="vg-section-title">Add Reusable SOC Skill</h2>
+        <h2 className="vg-section-title">Add Reusable SOC Skill (Manual)</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
           <input className="vg-input" required placeholder="Skill name (e.g. CloudTrail Pivot)" value={name} onChange={(e) => setName(e.target.value)} />
           <select className="vg-select" aria-label="Skill category" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -311,28 +478,39 @@ export function SkillsLibraryPanel({
       </form>
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {skills.map((s) => (
-          <article key={s.id} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-              <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: 'var(--tx0)' }}>{s.name}</h3>
-              <span className={`vg-pill ${s.enabled ? 'good' : ''}`}>{s.enabled ? s.category : 'disabled'}</span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--tx2)' }}>{s.description}</p>
-            <div className="vg-panel" style={{ padding: '7px 9px', fontSize: '0.72rem', color: 'var(--tx1)' }}>
-              {s.instructions || 'No instructions.'}
-            </div>
-            <div style={{ display: 'flex', gap: '6px', marginTop: 'auto' }}>
-              <button type="button" disabled={busy} className="vg-btn" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => toggleSkill(s)}>
-                {s.enabled ? 'Disable' : 'Enable'}
-              </button>
-              {!s.is_builtin && (
-                <button type="button" disabled={busy} className="vg-btn vg-btn-danger" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => removeSkill(s)}>
-                  Delete
-                </button>
+        {skills.map((s) => {
+          const aud = auditMap[s.id]
+          return (
+            <article key={s.id} className="vg-card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: 'var(--tx0)' }}>{s.name}</h3>
+                <span className={`vg-pill ${s.enabled ? 'good' : ''}`}>{s.enabled ? s.category : 'disabled'}</span>
+              </div>
+              <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--tx2)' }}>{s.description}</p>
+              <div className="vg-panel" style={{ padding: '7px 9px', fontSize: '0.72rem', color: 'var(--tx1)' }}>
+                {s.instructions || 'No instructions.'}
+              </div>
+              {aud && (
+                <div className={`vg-pill ${verdictTone(aud.verdict)}`} style={{ alignSelf: 'flex-start', fontFamily: 'var(--font-mono)' }}>
+                  audit: {aud.verdict} (risk {aud.risk_score})
+                </div>
               )}
-            </div>
-          </article>
-        ))}
+              <div style={{ display: 'flex', gap: '6px', marginTop: 'auto', flexWrap: 'wrap' }}>
+                <button type="button" disabled={busy} className="vg-btn" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => auditSkill(s)}>
+                  Audit
+                </button>
+                <button type="button" disabled={busy} className="vg-btn" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => toggleSkill(s)}>
+                  {s.enabled ? 'Disable' : 'Enable'}
+                </button>
+                {!s.is_builtin && (
+                  <button type="button" disabled={busy} className="vg-btn vg-btn-danger" style={{ minHeight: '26px', fontSize: '0.72rem' }} onClick={() => removeSkill(s)}>
+                    Delete
+                  </button>
+                )}
+              </div>
+            </article>
+          )
+        })}
       </div>
     </div>
   )
