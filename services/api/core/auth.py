@@ -11,6 +11,7 @@ import jwt
 import pyotp
 
 from packages.shared.config import is_placeholder_secret, is_production
+from packages.shared.runtime_config import get_bool_setting
 from packages.shared.schemas import Role
 from packages.shared.time_utils import utc_now
 
@@ -53,7 +54,7 @@ def jwt_algorithm() -> str:
 
 def accepted_jwt_algorithms() -> list[str]:
     primary = jwt_algorithm()
-    allow_legacy = os.getenv("JWT_ALLOW_LEGACY_HS256", "true").strip().lower() in {"1", "true", "yes"}
+    allow_legacy = get_bool_setting("jwt_allow_legacy_hs256", "JWT_ALLOW_LEGACY_HS256", True)
     if allow_legacy and primary != "HS256":
         return [primary, "HS256"]
     return [primary]

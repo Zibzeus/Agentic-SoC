@@ -475,3 +475,97 @@ export interface AttackGraphResponse {
     total_edges: number
   }
 }
+
+export interface AgentSkillItem {
+  id: string
+  name: string
+  category: string
+  description: string
+  instructions: string
+  required_tools: string[]
+  is_builtin: boolean
+  enabled: boolean
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface CustomAgentItem {
+  id: string
+  name: string
+  tier: string
+  description: string
+  system_prompt: string
+  autonomy_cap: string
+  max_steps: number
+  model_override: string
+  tools: string[]
+  needs: string[]
+  skill_ids: string[]
+  skills: AgentSkillItem[]
+  is_builtin: boolean
+  enabled: boolean
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface AgentSwarmItem {
+  id: string
+  name: string
+  description: string
+  coordinator_agent_id: string
+  member_agent_ids: string[]
+  max_rounds: number
+  budget_usd: number
+  enabled: boolean
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface SwarmRunItem {
+  id: string
+  swarm_id: string
+  swarm_name: string
+  target_type: string
+  target_id: string
+  objective: string
+  status: string
+  rounds_completed: number
+  spent_usd: number
+  member_outputs: Array<{
+    agent_id: string
+    agent_name: string
+    tier: string
+    skills_applied: string[]
+    tools_available: string[]
+    summary: string
+  }>
+  synthesis: string
+  created_by: string
+  started_at_wib: string
+  completed_at_wib: string
+}
+
+export interface PlatformSettingEntry {
+  key: string
+  label: string
+  category: string
+  type: 'bool' | 'int' | 'float' | 'select' | 'string_list'
+  options?: string[]
+  min?: number
+  max?: number
+  env_var: string
+  env_default: unknown
+  effective_value: unknown
+  overridden: boolean
+  high_risk: boolean
+  high_risk_when?: boolean
+  description: string
+}
+
+export interface PlatformSettingsResponse {
+  tenant_id: string
+  can_edit: boolean
+  updated_by: string
+  updated_at_wib: string
+  settings: PlatformSettingEntry[]
+}

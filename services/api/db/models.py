@@ -307,3 +307,84 @@ class FinOpsPolicyModel(Base):
     ollama_fallback_model: Mapped[str] = mapped_column(String(160), default="ollama/llama3.1:8b")
     updated_by: Mapped[str] = mapped_column(String(120), default="system")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AgentSkillModel(Base):
+    __tablename__ = "agent_skills"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    category: Mapped[str] = mapped_column(String(80), default="general")
+    description: Mapped[str] = mapped_column(Text, default="")
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    required_tools_json: Mapped[list] = mapped_column(JSON, default=list)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class CustomAgentModel(Base):
+    __tablename__ = "custom_agents"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    tier: Mapped[str] = mapped_column(String(20), default="L2")
+    description: Mapped[str] = mapped_column(Text, default="")
+    system_prompt: Mapped[str] = mapped_column(Text, default="")
+    autonomy_cap: Mapped[str] = mapped_column(String(40), default="enrich_triage")
+    max_steps: Mapped[int] = mapped_column(Integer, default=6)
+    model_override: Mapped[str] = mapped_column(String(160), default="")
+    tools_json: Mapped[list] = mapped_column(JSON, default=list)
+    skill_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AgentSwarmModel(Base):
+    __tablename__ = "agent_swarms"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    coordinator_agent_id: Mapped[str] = mapped_column(String(120))
+    member_agent_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+    max_rounds: Mapped[int] = mapped_column(Integer, default=2)
+    budget_usd: Mapped[float] = mapped_column(Float, default=1.0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SwarmRunModel(Base):
+    __tablename__ = "swarm_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    swarm_id: Mapped[str] = mapped_column(String(120))
+    swarm_name: Mapped[str] = mapped_column(String(160), default="")
+    target_type: Mapped[str] = mapped_column(String(40), default="case")
+    target_id: Mapped[str] = mapped_column(String(120))
+    objective: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(40), default="completed")
+    rounds_completed: Mapped[int] = mapped_column(Integer, default=1)
+    spent_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    member_outputs_json: Mapped[list] = mapped_column(JSON, default=list)
+    synthesis: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(120), default="analyst")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PlatformSettingsModel(Base):
+    __tablename__ = "platform_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(64), primary_key=True, default="default-soc")
+    settings_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

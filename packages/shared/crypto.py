@@ -19,6 +19,7 @@ from packages.shared.pqc import (
     ml_kem_768_encapsulate,
     pqc_capabilities,
 )
+from packages.shared.runtime_config import get_bool_setting
 
 ENVELOPE_PREFIX = "enc:v1:"
 ENVELOPE_V2_PQ_PREFIX = "enc:v2-pq:"
@@ -53,7 +54,7 @@ def active_key_id() -> str:
 
 
 def _hybrid_enabled() -> bool:
-    if os.getenv("PQC_HYBRID_ENVELOPE", "true").strip().lower() in {"0", "false", "no"}:
+    if not get_bool_setting("pqc_hybrid_envelope", "PQC_HYBRID_ENVELOPE", True):
         return False
     return bool(pqc_capabilities()["ml_kem_768"])
 

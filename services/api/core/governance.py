@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.runtime_config import get_bool_setting
 from packages.shared.schemas import (
     AUTONOMY_ORDER,
     DESTRUCTIVE_ACTIONS,
@@ -421,7 +422,7 @@ async def dispatch_approved_action(
             f"approvers={len(approvers)}/{row.required_approvals}."
         )
 
-    dry_run = os.getenv("CONTAINMENT_DRY_RUN", "true").strip().lower() in {"1", "true", "yes"}
+    dry_run = get_bool_setting("containment_dry_run", "CONTAINMENT_DRY_RUN", True)
     base_url = os.getenv("SIEM_BASE_URL", "").strip()
     now = utc_now()
 

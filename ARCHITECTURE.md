@@ -83,10 +83,13 @@ flowchart TB
 | Interactive Entity & Attack Graph (Pure SVG, BFS Shortest Path) | Agentic-Soc | Shipped |
 | Authenticated Prometheus `/metrics` & Structured JSON Logging | Agentic-Soc | Shipped |
 | Encrypted Backup/Restore CLI (`tools/backup_restore.py`) | Agentic-Soc | Shipped |
+| Custom Agents, Skills Library & Parallel Agent Swarms | Agentic-Soc | Shipped |
+| Web Runtime Platform Config (Live Sync to `mcp-runner`) | Agentic-Soc | Shipped |
+| LAN Gateway Publishing (`0.0.0.0:7100`, Internal Ports `127.0.0.1`) | Agentic-Soc | Shipped |
 
-## Database Tables (All 17 Tenant Tables RLS-Enforced)
+## Database Tables (All 22 Tenant Tables RLS-Enforced)
 
-- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`.
+- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `platform_settings`.
 
 ## Runtime Stack Constraints
 

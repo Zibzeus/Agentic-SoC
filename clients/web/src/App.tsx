@@ -16,6 +16,7 @@ import WorkflowsAndAgents from './pages/WorkflowsAndAgents'
 import EvalsAndMock from './pages/EvalsAndMock'
 import AiModels from './pages/AiModels'
 import SecurityAndIdentity from './pages/SecurityAndIdentity'
+import PlatformConfig from './pages/PlatformConfig'
 
 export type Tab =
   | 'mission'
@@ -26,6 +27,7 @@ export type Tab =
   | 'sources'
   | 'ai'
   | 'security'
+  | 'settings'
   | 'learning'
   | 'workflows'
   | 'evals'
@@ -47,7 +49,8 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'sources', label: 'Integrations & MCP', group: 'Autonomy & Platform', icon: 'sources' },
   { id: 'ai', label: 'AI Models (Bifrost)', group: 'Autonomy & Platform', icon: 'sparkle' },
   { id: 'security', label: 'Security & Identity', group: 'Autonomy & Platform', icon: 'lock' },
-  { id: 'workflows', label: 'Workflows & Agents', group: 'Autonomy & Platform', icon: 'workflows' },
+  { id: 'workflows', label: 'Agents & Swarms', group: 'Autonomy & Platform', icon: 'workflows' },
+  { id: 'settings', label: 'Platform Config', group: 'Autonomy & Platform', icon: 'shield' },
   { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' }
 ]
 
@@ -88,6 +91,9 @@ export default function App() {
     else if (ev.event_type === 'case.updated') notify('Case updated.')
     else if (ev.event_type === 'hunt.completed') notify('Deep hunt completed.')
     else if (ev.event_type === 'workflow.updated') notify('Workflow run updated.')
+    else if (ev.event_type === 'swarm.updated') notify('Agent Swarm updated.')
+    else if (ev.event_type === 'agent.updated') notify('Custom agents or skills updated.')
+    else if (ev.event_type === 'settings.updated') notify('Platform runtime config updated.')
     else if (ev.event_type === 'finops.budget_warning') notify('FinOps budget threshold warning triggered.')
     else if (ev.event_type === 'ti.resweep') notify('Threat intel re-sweep updated.')
   }, [notify])
@@ -368,6 +374,7 @@ export default function App() {
             {tab === 'security' && <SecurityAndIdentity user={user} onNotify={notify} onUserUpdated={setUser} />}
             {tab === 'learning' && <LearningAndIntel onNotify={notify} />}
             {tab === 'workflows' && <WorkflowsAndAgents refreshKey={refreshKey} onNotify={notify} />}
+            {tab === 'settings' && <PlatformConfig onNotify={notify} />}
             {tab === 'evals' && <EvalsAndMock onNotify={notify} />}
           </div>
         </main>
