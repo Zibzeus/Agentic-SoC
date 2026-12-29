@@ -569,3 +569,41 @@ export interface PlatformSettingsResponse {
   updated_at_wib: string
   settings: PlatformSettingEntry[]
 }
+
+export interface SkillAuditFinding {
+  severity: 'critical' | 'warning'
+  category: string
+  message: string
+  evidence: string
+}
+
+export interface SkillAuditResult {
+  verdict: 'pass' | 'warn' | 'blocked'
+  risk_score: number
+  passed: boolean
+  findings: SkillAuditFinding[]
+}
+
+export interface CuratedSkillItem {
+  slug: string
+  name: string
+  category: string
+  origin: string
+  source_url: string
+  description: string
+  required_tools: string[]
+  instructions: string
+  installed: boolean
+}
+
+export interface SkillPreviewResponse {
+  parsed: {
+    name: string
+    category: string
+    description: string
+    instructions: string
+    required_tools: string[]
+  }
+  audit: SkillAuditResult
+  source_ref: string
+}

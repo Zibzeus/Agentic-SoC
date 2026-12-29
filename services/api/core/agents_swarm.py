@@ -17,6 +17,13 @@ from packages.shared.runtime_config import get_float_setting, get_int_setting
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry
 from services.api.core.memory import recall_verdicts
+from services.api.core.skill_supply_chain import (
+    CURATED_BY_SLUG,
+    CURATED_SOC_CATALOG,
+    audit_skill_content,
+    fetch_github_skill_md,
+    parse_skill_markdown,
+)
 from services.api.db.models import (
     AgentSkillModel,
     AgentSwarmModel,
@@ -267,15 +274,22 @@ async def list_skills(session: AsyncSession, *, tenant_id: str) -> list[dict[str
 
 async def create_skill(session: AsyncSession, *, tenant_id: str, data: dict[str, Any], actor: str) -> dict[str, Any]:
     await ensure_builtin_seed(session, tenant_id=tenant_id)
-    slug = _slugify(str(data["name"]))
+    name = str(data["name"]).strip()
+    description = str(data.get("description") or "").strip()
+    instructions = str(data.get("instructions") or "").strip()
+    audit = audit_skill_content(name=name, description=description, instructions=instructions)
+    if audit["verdict"] == "blocked":
+        reasons = "; ".join(f["message"] for f in audit["findings"] if f["severity"] == "critical")
+        raise ValueError(f"Skill blocked by security auditor: {reasons}")
+    slug = _slugify(name)
     sid = f"skill-{slug}-{uuid.uuid4().hex[:6]}"
     row = AgentSkillModel(
         id=sid,
         tenant_id=tenant_id,
-        name=str(data["name"]).strip(),
+        name=name,
         category=str(data.get("category") or "general").strip(),
-        description=str(data.get("description") or "").strip(),
-        instructions=str(data.get("instructions") or "").strip(),
+        description=description,
+        instructions=instructions,
         required_tools_json=[str(t).strip() for t in (data.get("required_tools") or []) if str(t).strip()],
         is_builtin=False,
         enabled=bool(data.get("enabled", True)),
@@ -288,7 +302,7 @@ async def create_skill(session: AsyncSession, *, tenant_id: str, data: dict[str,
         tenant_id=tenant_id,
         event_type="skill.created",
         actor=actor,
-        payload={"skill_id": sid, "name": row.name, "category": row.category},
+        payload={"skill_id": sid, "name": row.name, "category": row.category, "audit_verdict": audit["verdict"]},
     )
     await session.commit()
     await session.refresh(row)
@@ -301,9 +315,18 @@ async def update_skill(
     row = await session.get(AgentSkillModel, skill_id)
     if row is None or row.tenant_id != tenant_id:
         raise LookupError(f"Skill '{skill_id}' not found.")
-    for field in ("name", "category", "description", "instructions"):
-        if field in data and data[field] is not None:
-            setattr(row, field, str(data[field]).strip())
+    next_name = str(data["name"]).strip() if data.get("name") is not None else row.name
+    next_desc = str(data["description"]).strip() if data.get("description") is not None else row.description
+    next_inst = str(data["instructions"]).strip() if data.get("instructions") is not None else row.instructions
+    audit = audit_skill_content(name=next_name, description=next_desc, instructions=next_inst)
+    if audit["verdict"] == "blocked":
+        reasons = "; ".join(f["message"] for f in audit["findings"] if f["severity"] == "critical")
+        raise ValueError(f"Skill blocked by security auditor: {reasons}")
+    row.name = next_name
+    row.description = next_desc
+    row.instructions = next_inst
+    if data.get("category") is not None:
+        row.category = str(data["category"]).strip()
     if "required_tools" in data and data["required_tools"] is not None:
         row.required_tools_json = [str(t).strip() for t in data["required_tools"] if str(t).strip()]
     if "enabled" in data and data["enabled"] is not None:
@@ -314,11 +337,132 @@ async def update_skill(
         tenant_id=tenant_id,
         event_type="skill.updated",
         actor=actor,
-        payload={"skill_id": skill_id, "enabled": row.enabled},
+        payload={"skill_id": skill_id, "enabled": row.enabled, "audit_verdict": audit["verdict"]},
     )
     await session.commit()
     await session.refresh(row)
     return _serialize_skill(row)
+
+
+async def list_curated_catalog(session: AsyncSession, *, tenant_id: str) -> list[dict[str, Any]]:
+    await ensure_builtin_seed(session, tenant_id=tenant_id)
+    rows = (
+        await session.execute(select(AgentSkillModel).where(AgentSkillModel.tenant_id == tenant_id))
+    ).scalars().all()
+    existing_ids = {r.id for r in rows}
+    existing_names = {r.name.lower() for r in rows}
+    out = []
+    for item in CURATED_SOC_CATALOG:
+        expected_id = _scoped_id("skill", item["slug"], tenant_id)
+        installed = expected_id in existing_ids or item["name"].lower() in existing_names
+        out.append({**item, "installed": installed})
+    return out
+
+
+async def preview_skill_import(
+    *,
+    raw_markdown: str | None = None,
+    github_url: str | None = None,
+    catalog_slug: str | None = None,
+) -> dict[str, Any]:
+    if catalog_slug:
+        item = CURATED_BY_SLUG.get(catalog_slug.strip())
+        if item is None:
+            raise ValueError(f"Unknown curated catalog slug '{catalog_slug}'.")
+        parsed = {
+            "name": item["name"],
+            "category": item["category"],
+            "description": item["description"],
+            "instructions": item["instructions"],
+            "required_tools": list(item["required_tools"]),
+        }
+        source_ref = f"catalog:{item['slug']}"
+    elif github_url and github_url.strip():
+        fetched, resolved = await fetch_github_skill_md(github_url.strip())
+        parsed = parse_skill_markdown(fetched)
+        source_ref = resolved
+    elif raw_markdown and raw_markdown.strip():
+        parsed = parse_skill_markdown(raw_markdown)
+        source_ref = "paste:SKILL.md"
+    else:
+        raise ValueError("Provide catalog_slug, github_url, or raw_markdown.")
+
+    audit = audit_skill_content(
+        name=parsed["name"],
+        description=parsed["description"],
+        instructions=parsed["instructions"],
+    )
+    return {"parsed": parsed, "audit": audit, "source_ref": source_ref}
+
+
+async def import_skill(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    actor: str,
+    raw_markdown: str | None = None,
+    github_url: str | None = None,
+    catalog_slug: str | None = None,
+) -> dict[str, Any]:
+    await ensure_builtin_seed(session, tenant_id=tenant_id)
+    preview = await preview_skill_import(
+        raw_markdown=raw_markdown,
+        github_url=github_url,
+        catalog_slug=catalog_slug,
+    )
+    audit = preview["audit"]
+    if audit["verdict"] == "blocked":
+        reasons = "; ".join(f["message"] for f in audit["findings"] if f["severity"] == "critical")
+        raise ValueError(f"Skill import blocked by security auditor: {reasons}")
+
+    parsed = preview["parsed"]
+    if catalog_slug:
+        expected_id = _scoped_id("skill", catalog_slug.strip(), tenant_id)
+        existing = await session.get(AgentSkillModel, expected_id)
+        if existing is not None and existing.tenant_id == tenant_id:
+            return {"skill": _serialize_skill(existing), "audit": audit, "already_installed": True}
+        sid = expected_id
+    else:
+        sid = f"skill-{_slugify(parsed['name'])}-{uuid.uuid4().hex[:6]}"
+
+    row = AgentSkillModel(
+        id=sid,
+        tenant_id=tenant_id,
+        name=parsed["name"],
+        category=parsed["category"],
+        description=parsed["description"],
+        instructions=parsed["instructions"],
+        required_tools_json=list(parsed["required_tools"]),
+        is_builtin=False,
+        enabled=True,
+        created_by=actor,
+        updated_at=utc_now(),
+    )
+    session.add(row)
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="skill.imported",
+        actor=actor,
+        payload={
+            "skill_id": sid,
+            "name": row.name,
+            "source_ref": preview["source_ref"],
+            "audit_verdict": audit["verdict"],
+            "risk_score": audit["risk_score"],
+        },
+    )
+    await session.commit()
+    await session.refresh(row)
+    return {"skill": _serialize_skill(row), "audit": audit, "already_installed": False}
+
+
+async def audit_existing_skill(session: AsyncSession, *, tenant_id: str, skill_id: str) -> dict[str, Any]:
+    row = await session.get(AgentSkillModel, skill_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise LookupError(f"Skill '{skill_id}' not found.")
+    audit = audit_skill_content(name=row.name, description=row.description, instructions=row.instructions)
+    return {"skill_id": row.id, "name": row.name, **audit}
 
 
 async def delete_skill(session: AsyncSession, *, tenant_id: str, skill_id: str, actor: str) -> None:
