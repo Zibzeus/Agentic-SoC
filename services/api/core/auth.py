@@ -43,6 +43,22 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+_ALLOWED_JWT_ALGS: frozenset[str] = frozenset({"HS512", "HS384", "HS256"})
+
+
+def jwt_algorithm() -> str:
+    alg = (os.getenv("JWT_ALGORITHM") or "HS512").strip().upper()
+    return alg if alg in _ALLOWED_JWT_ALGS else "HS512"
+
+
+def accepted_jwt_algorithms() -> list[str]:
+    primary = jwt_algorithm()
+    allow_legacy = os.getenv("JWT_ALLOW_LEGACY_HS256", "true").strip().lower() in {"1", "true", "yes"}
+    if allow_legacy and primary != "HS256":
+        return [primary, "HS256"]
+    return [primary]
+
+
 def create_access_token(
     *,
     user_id: str,
@@ -60,11 +76,11 @@ def create_access_token(
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(hours=ttl_hours)).timestamp()),
     }
-    return jwt.encode(payload, get_jwt_secret(), algorithm="HS256")
+    return jwt.encode(payload, get_jwt_secret(), algorithm=jwt_algorithm())
 
 
 def decode_access_token(token: str) -> dict:
-    return jwt.decode(token, get_jwt_secret(), algorithms=["HS256"])
+    return jwt.decode(token, get_jwt_secret(), algorithms=accepted_jwt_algorithms())
 
 
 def generate_totp_secret() -> str:

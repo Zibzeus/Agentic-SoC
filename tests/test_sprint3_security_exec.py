@@ -128,7 +128,7 @@ async def test_integration_encryption_rotation_and_rbac(monkeypatch: pytest.Monk
             async with app.state.db.session_maker() as session:
                 row = await session.get(IntegrationModel, ("tenant-a", "custom-sec"))
                 assert row is not None
-                assert row.secrets_json["api_token"].startswith("enc:v1:k2:")
+                assert row.secrets_json["api_token"].startswith(("enc:v2-pq:k2:", "enc:v1:k2:"))
 
 
 @pytest.mark.asyncio

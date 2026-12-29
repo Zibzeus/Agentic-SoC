@@ -55,6 +55,7 @@ export interface AuthUser {
   username: string
   role: string
   tenant_id: string
+  totp_enabled?: boolean
 }
 
 export interface SourceHealth {
@@ -323,4 +324,52 @@ export interface SecretsRotateResult {
   active_key_id: string
   rotated_integration_fields: number
   rotated_ai_provider_keys: number
+  rotated_totp_secrets?: number
+}
+
+export interface CbomEntry {
+  component: string
+  algorithm: string
+  standard: string
+  quantum_level: string
+  status: string
+}
+
+export interface PqcPosture {
+  tenant_id: string
+  openssl_version: string
+  capabilities: {
+    openssl_version: string
+    ml_kem_768: boolean
+    ml_dsa_65: boolean
+    slh_dsa: boolean
+    tls_x25519_mlkem768: boolean
+  }
+  active_secrets_key_id: string
+  active_pqc_key_id: string
+  ml_dsa_65_public_key_pem: string
+  jwt_algorithm: string
+  accepted_jwt_algorithms: string[]
+  secrets_inventory: {
+    total_secrets: number
+    pqc_v2_encrypted: number
+    aes_v1_encrypted: number
+    legacy_plaintext: number
+  }
+  tls_pqc_profile: string
+  cbom: CbomEntry[]
+}
+
+export interface TenantUser {
+  id: string
+  username: string
+  role: string
+  tenant_id: string
+  totp_enabled: boolean
+  created_at_wib: string
+}
+
+export interface TotpSetupResult {
+  secret: string
+  otpauth_uri: string
 }
