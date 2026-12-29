@@ -20,6 +20,7 @@ from packages.shared.schemas import (
 )
 from services.api.core.integrations import (
     delete_integration,
+    discover_ai_provider_models,
     discover_integration_tools,
     get_ai_provider_config,
     get_mcp_surface_info,
@@ -47,6 +48,11 @@ class ToggleEnabledRequest(BaseModel):
 class IntegrationToolCallRequest(BaseModel):
     tool: str
     arguments: dict[str, Any] = {}
+
+
+class AIProviderDiscoverRequest(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
 
 
 @router.get("/integrations", response_model=list[IntegrationRead])
@@ -203,3 +209,22 @@ async def api_save_ai_providers(
     return await save_ai_provider_config(
         session, tenant_id=actor.tenant_id, payload=payload, actor=actor.username
     )
+
+
+@router.post("/ai/providers/{provider_name}/discover", dependencies=_WRITE_ROLES)
+async def api_discover_ai_provider_models(
+    provider_name: str,
+    payload: AIProviderDiscoverRequest | None = None,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await discover_ai_provider_models(
+            session,
+            tenant_id=actor.tenant_id,
+            provider_name=provider_name,
+            base_url_override=payload.base_url if payload else None,
+            api_key_override=payload.api_key if payload else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

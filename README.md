@@ -1,7 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v0.6.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.6.0)
+[![Release](https://img.shields.io/badge/Release-v0.7.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.7.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -33,7 +33,7 @@ flowchart LR
     end
 
     subgraph Data["Data & Messaging"]
-        PG["PostgreSQL + pgvector<br/>17/17 RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>23/23 RLS Tables"]
         NATS["NATS JetStream<br/>Live SSE Telemetry"]
         BF["Bifrost LLM Gateway<br/>Ollama / Cloud Providers"]
     end
@@ -74,6 +74,9 @@ flowchart LR
 | **Web Runtime Platform Config** | Admin-only **Platform Config** UI to flip 11 live flags (`CONTAINMENT_DRY_RUN`, `MCP_STDIO_ENABLED`, `PQC_HYBRID_ENVELOPE`, `MCP_ALLOWED_HOSTS`, `SWARM_MAX_AGENTS`, `CORS_ALLOWED_ORIGINS`, etc.) without editing code or restarting containers, synced instantly to `mcp-runner` and audited in the SHA-256 ledger. |
 | **LAN Publishing Gateway** | Nginx gateway binds `0.0.0.0:7100` (`WEB_BIND_HOST`) for team LAN access while PostgreSQL, NATS, Bifrost, `mcp-runner`, and direct API stay isolated on `127.0.0.1`. |
 | **Curated SOC Skills, `SKILL.md` Importer & Security Auditor** | 8 curated SOC skills (inspired by **Agentic Awesome Skills** & **Lauren Poteto Rules**), strict HTTPS GitHub-only `SKILL.md` importer with plan preview, automated prompt-injection / 4-Eyes-bypass / exfil / shell-pipe blocker, and repeatable [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md). |
+| **Hybrid STIX 2.1, TAXII 2.1 & Official CISA KEV** | Active TAXII 2.1 feed CRUD (keys encrypted `enc:v2-pq`, strict anti-SSRF), pinned official `cisa.gov` KEV sync, passive STIX 2.1 bundle push, STIX 2.1 export, and automatic Retrospective TI Re-Sweep. |
+| **Vendor-Agnostic AI Hub & Local SLM Profile** | Generic `openai_compatible` router provider (works with 9Router, LiteLLM, vLLM) with automatic `/v1/models` discovery & searchable model picker per tier, plus optional Ollama `--profile local-slm` helper (`tools/setup_local_slm.sh`) for `Foundation-Sec-8B-Reasoning` Q4_K_M on L1. |
+| **Proxied `Docs & API` Gateway** | 13th sidebar page (`Docs & API`) + Nginx proxy for `/docs` (Swagger UI), `/redoc`, and `/openapi.json` directly on `:7100` for LAN teammates. |
 
 ---
 

@@ -23,6 +23,7 @@ export type IconName =
   | 'bolt'
   | 'database'
   | 'menu'
+  | 'book'
 
 interface IconProps {
   name: IconName
@@ -203,6 +204,13 @@ export function Icon({ name, size = 16, className = '' }: IconProps) {
       return (
         <svg {...props}>
           <path d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      )
+    case 'book':
+      return (
+        <svg {...props}>
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
         </svg>
       )
   }

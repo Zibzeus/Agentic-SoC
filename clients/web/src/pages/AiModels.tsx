@@ -1,8 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { AIProviderConfig, apiFetch, FinOpsSummary, FinOpsUsageStatus, formatError } from '../api'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AIProviderConfig,
+  AIProviderDiscoverResult,
+  apiFetch,
+  FinOpsSummary,
+  FinOpsUsageStatus,
+  formatError
+} from '../api'
 import { LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
-const MODEL_OPTIONS = [
+const PRESET_MODELS = [
+  'ollama/foundation-sec-8b-reasoning',
   'ollama/qwen2.5:7b',
   'ollama/llama3.1:8b',
   'gpt-4o-mini',
@@ -11,7 +19,22 @@ const MODEL_OPTIONS = [
   'claude-3-5-sonnet'
 ]
 
-const OLLAMA_MODELS = ['ollama/llama3.1:8b', 'ollama/qwen2.5:7b', 'ollama/mistral:7b']
+const OLLAMA_MODELS = [
+  'ollama/foundation-sec-8b-reasoning',
+  'ollama/llama3.1:8b',
+  'ollama/qwen2.5:7b',
+  'ollama/mistral:7b'
+]
+
+const PROVIDER_LABELS: Record<string, string> = {
+  ollama: 'Ollama (Local SLM / Air-Gapped)',
+  openai_compatible: 'OpenAI-Compatible Router (9Router / LiteLLM / vLLM)',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  gemini: 'Google Gemini'
+}
+
+const DISCOVERABLE_PROVIDERS = new Set(['ollama', 'openai_compatible'])
 
 function budgetTone(pct: number, warnPct: number, criticalPct: number): string {
   if (pct >= criticalPct) return 'poor'
@@ -24,11 +47,50 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
   const [finops, setFinops] = useState<FinOpsSummary | null>(null)
   const [budget, setBudget] = useState<FinOpsUsageStatus | null>(null)
   const [keysDraft, setKeysDraft] = useState<Record<string, string>>({})
+  const [discovered, setDiscovered] = useState<Record<string, AIProviderDiscoverResult>>({})
+  const [discoverBusy, setDiscoverBusy] = useState<Record<string, boolean>>({})
+  const [modelSearch, setModelSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [savingPolicy, setSavingPolicy] = useState(false)
+  const autoFetchedRef = useRef(false)
+
+  const discoverProvider = useCallback(
+    async (pname: string, baseUrl?: string, apiKey?: string) => {
+      setDiscoverBusy((prev) => ({ ...prev, [pname]: true }))
+      try {
+        const res = await apiFetch<AIProviderDiscoverResult>(
+          `/api/v1/ai/providers/${encodeURIComponent(pname)}/discover`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              ...(baseUrl ? { base_url: baseUrl } : {}),
+              ...(apiKey ? { api_key: apiKey } : {})
+            })
+          }
+        )
+        setDiscovered((prev) => ({ ...prev, [pname]: res }))
+      } catch (err) {
+        setDiscovered((prev) => ({
+          ...prev,
+          [pname]: {
+            provider: pname,
+            endpoint: baseUrl || '',
+            reachable: false,
+            count: 0,
+            models: [],
+            latency_ms: 0,
+            error: formatError(err)
+          }
+        }))
+      } finally {
+        setDiscoverBusy((prev) => ({ ...prev, [pname]: false }))
+      }
+    },
+    []
+  )
 
   const load = useCallback(() => {
     setLoading(true)
@@ -42,14 +104,38 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
         setCfg(c)
         setFinops(fo)
         setBudget(bp)
+        if (!autoFetchedRef.current) {
+          autoFetchedRef.current = true
+          for (const [pname, p] of Object.entries(c.providers)) {
+            if (DISCOVERABLE_PROVIDERS.has(pname) && p.enabled) {
+              void discoverProvider(pname, p.base_url)
+            }
+          }
+        }
       })
       .catch((err) => setError(formatError(err)))
       .finally(() => setLoading(false))
-  }, [])
+  }, [discoverProvider])
 
   useEffect(() => {
     load()
   }, [load])
+
+  const allModels = useMemo(() => {
+    const dynamicModels = Object.values(discovered).flatMap((d) => d.models)
+    return Array.from(new Set([...dynamicModels, ...PRESET_MODELS]))
+  }, [discovered])
+
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase()
+    if (!q) return allModels
+    return allModels.filter((m) => m.toLowerCase().includes(q))
+  }, [allModels, modelSearch])
+
+  const discoveredTotal = useMemo(
+    () => new Set(Object.values(discovered).flatMap((d) => d.models)).size,
+    [discovered]
+  )
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -130,10 +216,10 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h1 className="vg-page-title">AI Models &amp; Providers (Bifrost)</h1>
-            <span className="vg-pill">Bifrost + Vigil Pattern · Apache-2.0</span>
+            <span className="vg-pill">Vendor-Agnostic · Auto-Fetch</span>
           </div>
           <p className="vg-page-sub">
-            Configure Ollama air-gapped or cloud API keys, per-tier routing, and tenant FinOps budget guardrails.
+            Pair a local SLM (e.g. Foundation-Sec-8B-Reasoning Q4_K_M for L1) with any OpenAI-compatible router (9Router, LiteLLM, vLLM).
           </p>
         </div>
         <button type="submit" disabled={busy} className="vg-btn vg-btn-primary">
@@ -182,57 +268,24 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', alignItems: 'end' }}>
             <div>
               <label htmlFor="fo-daily-usd" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Daily Cap ($)</label>
-              <input
-                id="fo-daily-usd"
-                type="number"
-                step="0.5"
-                min="0.1"
-                className="vg-input"
-                value={budget.policy.daily_budget_usd}
-                onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, daily_budget_usd: Number(e.target.value) } })}
-              />
+              <input id="fo-daily-usd" type="number" step="0.5" min="0.1" className="vg-input" value={budget.policy.daily_budget_usd} onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, daily_budget_usd: Number(e.target.value) } })} />
             </div>
             <div>
               <label htmlFor="fo-monthly-usd" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Monthly Cap ($)</label>
-              <input
-                id="fo-monthly-usd"
-                type="number"
-                step="1"
-                min="1"
-                className="vg-input"
-                value={budget.policy.monthly_budget_usd}
-                onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, monthly_budget_usd: Number(e.target.value) } })}
-              />
+              <input id="fo-monthly-usd" type="number" step="1" min="1" className="vg-input" value={budget.policy.monthly_budget_usd} onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, monthly_budget_usd: Number(e.target.value) } })} />
             </div>
             <div>
               <label htmlFor="fo-daily-tok" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Daily Token Limit</label>
-              <input
-                id="fo-daily-tok"
-                type="number"
-                step="1000"
-                min="1000"
-                className="vg-input"
-                value={budget.policy.daily_token_limit}
-                onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, daily_token_limit: Number(e.target.value) } })}
-              />
+              <input id="fo-daily-tok" type="number" step="1000" min="1000" className="vg-input" value={budget.policy.daily_token_limit} onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, daily_token_limit: Number(e.target.value) } })} />
             </div>
             <div>
               <label htmlFor="fo-ollama-model" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Fallback Model</label>
-              <select
-                id="fo-ollama-model"
-                className="vg-select"
-                value={budget.policy.ollama_fallback_model}
-                onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, ollama_fallback_model: e.target.value } })}
-              >
+              <select id="fo-ollama-model" className="vg-select" value={budget.policy.ollama_fallback_model} onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, ollama_fallback_model: e.target.value } })}>
                 {OLLAMA_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)', minHeight: '34px' }}>
-              <input
-                type="checkbox"
-                checked={budget.policy.ollama_fallback_enabled}
-                onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, ollama_fallback_enabled: e.target.checked } })}
-              />
+              <input type="checkbox" checked={budget.policy.ollama_fallback_enabled} onChange={(e) => setBudget({ ...budget, policy: { ...budget.policy, ollama_fallback_enabled: e.target.checked } })} />
               Auto-fallback to Ollama at 100%
             </label>
           </div>
@@ -242,80 +295,152 @@ export default function AiModels({ onNotify }: { onNotify?: (msg: string) => voi
         </section>
       )}
 
-      <section className="vg-card" style={{ padding: '16px 18px' }}>
-        <h2 className="vg-section-title" style={{ marginBottom: '12px' }}>Per-Tier Model Routing (FinOps)</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+      <section className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+          <div>
+            <h2 className="vg-section-title">Per-Tier Model Routing (Searchable Picker)</h2>
+            <span style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
+              {discoveredTotal} live model(s) auto-fetched · {allModels.length} total options (type any custom ID or pick from list)
+            </span>
+          </div>
+          <div style={{ minWidth: '220px' }}>
+            <label htmlFor="model-filter" className="visually-hidden">Filter discovered models</label>
+            <input
+              id="model-filter"
+              type="search"
+              className="vg-input"
+              placeholder="Filter models (e.g. claude, gemini, sec)…"
+              value={modelSearch}
+              onChange={(e) => setModelSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <datalist id="discovered-models-list">
+          {filteredModels.map((m) => <option key={m} value={m} />)}
+        </datalist>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
           {Object.entries(cfg.tier_models).map(([tier, modelVal]) => (
             <div key={tier}>
               <label htmlFor={`tier-${tier}`} style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--tx2)', marginBottom: '4px' }}>
                 {tier} Agent Tier
               </label>
-              <select
+              <input
                 id={`tier-${tier}`}
-                className="vg-select"
+                type="text"
+                list="discovered-models-list"
+                className="vg-input"
+                style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}
                 value={modelVal}
                 onChange={(e) => setCfg({ ...cfg, tier_models: { ...cfg.tier_models, [tier]: e.target.value } })}
-              >
-                {MODEL_OPTIONS.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
+              />
             </div>
           ))}
         </div>
+
+        {modelSearch.trim() && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
+              Matches ({filteredModels.length}):
+            </span>
+            {filteredModels.slice(0, 10).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className="vg-pill"
+                style={{ cursor: 'pointer' }}
+                title="Set as L2 Agent Tier model"
+                onClick={() => setCfg({ ...cfg, tier_models: { ...cfg.tier_models, L2: m } })}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '12px' }}>
-        {Object.entries(cfg.providers).map(([pname, p]) => (
-          <article key={pname} className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, textTransform: 'capitalize', color: 'var(--tx0)' }}>{pname}</h2>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)' }}>
+      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '12px' }}>
+        {Object.entries(cfg.providers).map(([pname, p]) => {
+          const disc = discovered[pname]
+          const isDiscoverable = DISCOVERABLE_PROVIDERS.has(pname)
+          return (
+            <article key={pname} className="vg-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <h2 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--tx0)' }}>
+                  {PROVIDER_LABELS[pname] || pname}
+                </h2>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)', whiteSpace: 'nowrap' }}>
+                  <input
+                    type="checkbox"
+                    checked={p.enabled}
+                    onChange={(e) => {
+                      const nextEnabled = e.target.checked
+                      setCfg({
+                        ...cfg,
+                        providers: { ...cfg.providers, [pname]: { ...p, enabled: nextEnabled } }
+                      })
+                      if (nextEnabled && isDiscoverable) {
+                        void discoverProvider(pname, p.base_url, keysDraft[pname])
+                      }
+                    }}
+                  />
+                  Enabled
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor={`prov-url-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Base URL</label>
                 <input
-                  type="checkbox"
-                  checked={p.enabled}
+                  id={`prov-url-${pname}`}
+                  type="url"
+                  className="vg-input"
+                  value={p.base_url}
                   onChange={(e) =>
                     setCfg({
                       ...cfg,
-                      providers: { ...cfg.providers, [pname]: { ...p, enabled: e.target.checked } }
+                      providers: { ...cfg.providers, [pname]: { ...p, base_url: e.target.value } }
                     })
                   }
                 />
-                Enabled
-              </label>
-            </div>
-
-            <div>
-              <label htmlFor={`prov-url-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Base URL</label>
-              <input
-                id={`prov-url-${pname}`}
-                type="url"
-                className="vg-input"
-                value={p.base_url}
-                onChange={(e) =>
-                  setCfg({
-                    ...cfg,
-                    providers: { ...cfg.providers, [pname]: { ...p, base_url: e.target.value } }
-                  })
-                }
-              />
-            </div>
-
-            {pname !== 'ollama' && (
-              <div>
-                <label htmlFor={`prov-key-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>
-                  API Key {p.api_key_set && <span style={{ color: 'var(--good)' }}>(saved)</span>}
-                </label>
-                <input
-                  id={`prov-key-${pname}`}
-                  type="password"
-                  className="vg-input"
-                  value={keysDraft[pname] || ''}
-                  placeholder={p.api_key_set ? '•••••••• saved — leave blank to keep' : 'sk-...'}
-                  onChange={(e) => setKeysDraft({ ...keysDraft, [pname]: e.target.value })}
-                />
               </div>
-            )}
-          </article>
-        ))}
+
+              {pname !== 'ollama' && (
+                <div>
+                  <label htmlFor={`prov-key-${pname}`} style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>
+                    API Key {p.api_key_set && <span style={{ color: 'var(--good)' }}>(saved)</span>}
+                  </label>
+                  <input
+                    id={`prov-key-${pname}`}
+                    type="password"
+                    className="vg-input"
+                    value={keysDraft[pname] || ''}
+                    placeholder={p.api_key_set ? '•••••••• saved — leave blank to keep' : 'Optional for local router / sk-...'}
+                    onChange={(e) => setKeysDraft({ ...keysDraft, [pname]: e.target.value })}
+                  />
+                </div>
+              )}
+
+              {isDiscoverable && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="vg-btn"
+                    disabled={discoverBusy[pname]}
+                    onClick={() => discoverProvider(pname, p.base_url, keysDraft[pname])}
+                  >
+                    {discoverBusy[pname] ? 'Fetching…' : 'Test & Fetch Models'}
+                  </button>
+                  {disc && (
+                    <span className={`vg-pill ${disc.reachable ? 'good' : 'fair'}`} title={disc.error || disc.endpoint}>
+                      {disc.reachable ? `Online · ${disc.count} models (${disc.latency_ms} ms)` : 'Offline / unreachable'}
+                    </span>
+                  )}
+                </div>
+              )}
+            </article>
+          )
+        })}
       </section>
 
       {finops && (

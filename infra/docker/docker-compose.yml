@@ -17,6 +17,9 @@ services:
       - ../database/migrations/0002_rls_and_phase2.sql:/docker-entrypoint-initdb.d/02_rls_and_phase2.sql:ro
       - ../database/migrations/0003_integrations_and_ai.sql:/docker-entrypoint-initdb.d/02b_integrations_and_ai.sql:ro
       - ../database/migrations/0004_sprint2_ops.sql:/docker-entrypoint-initdb.d/02c_sprint2_ops.sql:ro
+      - ../database/migrations/0005_siem_agnostic.sql:/docker-entrypoint-initdb.d/02d_siem_agnostic.sql:ro
+      - ../database/migrations/0006_agents_swarms_settings.sql:/docker-entrypoint-initdb.d/02e_agents_swarms_settings.sql:ro
+      - ../database/migrations/0007_taxii_feeds.sql:/docker-entrypoint-initdb.d/02f_taxii_feeds.sql:ro
       - ../database/init/03_app_role.sh:/docker-entrypoint-initdb.d/03_app_role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentic_soc} -d ${POSTGRES_DB:-agentic_soc}"]
@@ -80,6 +83,8 @@ services:
       MCP_STDIO_ALLOWED_COMMANDS: ${MCP_STDIO_ALLOWED_COMMANDS:-python3,uvx}
       SIEM_BASE_URL: ${SIEM_BASE_URL:-}
       SIEM_API_TOKEN: ${SIEM_API_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:7102:7102"
     healthcheck:
@@ -135,6 +140,8 @@ services:
       SWARM_DEFAULT_BUDGET_USD: ${SWARM_DEFAULT_BUDGET_USD:-1.0}
       SIEM_BASE_URL: ${SIEM_BASE_URL:-}
       SIEM_API_TOKEN: ${SIEM_API_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - pqc_keys:/var/lib/agentic-soc/pqc-keys
     ports:
@@ -170,6 +177,8 @@ services:
       BIFROST_OFFLINE_FALLBACK: ${BIFROST_OFFLINE_FALLBACK:-false}
       MCP_RUNNER_URL: http://mcp-runner:7102
       HEARTBEAT_FILE: /tmp/agent_runtime.heartbeat
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import os,time; p='/tmp/agent_runtime.heartbeat'; assert os.path.exists(p) and (time.time()-os.path.getmtime(p))<30 and open(p).read().strip()=='ok'\""]
       interval: 10s
@@ -192,8 +201,23 @@ services:
       timeout: 5s
       retries: 6
 
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-slm"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
 volumes:
   pgdata:
   natsdata:
   bifrost_data:
   pqc_keys:
+  ollama_data:

@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & Event Bus"]
-        PG["PostgreSQL + pgvector<br/>17/17 FORCE RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>23/23 FORCE RLS Tables"]
         NATS["NATS JetStream<br/>(SSE Fan-out)"]
         PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
     end
@@ -58,7 +58,7 @@ flowchart TB
 ## Core Design Principles
 
 1. **100% SIEM-Agnostic:** No hardcoded vendor endpoints. `services/connectors/siem_generic.py` auto-detects and normalizes **OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, and **Generic JSON**, plus configurable REST pull paths and containment dispatch endpoints.
-2. **Defense-in-Depth & Multi-Tenancy:** Every tenant-scoped PostgreSQL table (`17/17`) enforces `FORCE ROW LEVEL SECURITY` via `app.tenant_id` bound from JWT claims or HMAC webhook tenant context.
+2. **Defense-in-Depth & Multi-Tenancy:** Every tenant-scoped PostgreSQL table (`23/23`) enforces `FORCE ROW LEVEL SECURITY` via `app.tenant_id` bound from JWT claims or HMAC webhook tenant context.
 3. **Human-First Epistemic Rigor:** Zero-fabrication policy (`Not recorded` for unmeasured metrics or omitted confidence), competing hypotheses with falsification criteria, and explicit *What It Cannot See* blind spots.
 4. **4-Eyes Separation of Duties:** Destructive containment (`isolate_host`, `block_ip`, `disable_user`, `rtr_exec`) requires two distinct approvers; proposers can never self-approve regardless of role.
 5. **Post-Quantum Ready:** OpenSSL 3.5+ native **ML-KEM-768 (FIPS 203)** hybrid secret envelopes (`enc:v2-pq`), **ML-DSA-65 (FIPS 204)** forensic bundle signatures, `SHA-256` + `SHA3-512` canonical digests, `HS512` JWTs, and optional `X25519MLKEM768` TLS 1.3 Nginx termination.
@@ -88,10 +88,13 @@ flowchart TB
 | LAN Gateway Publishing (`0.0.0.0:7100`, Internal Ports `127.0.0.1`) | Agentic-Soc | Shipped |
 | `SKILL.md` Importer, Curated SOC Catalog & Skill Security Auditor | Agentic Awesome Skills (MIT) / Lauren Poteto Rules (MIT) | Shipped |
 | Canonical Verification Feature Map (`docs/FEATURE_MAP.md`) | Lauren Poteto Rules (MIT) | Shipped |
+| Hybrid Active + Passive STIX 2.1, TAXII 2.1 & CISA KEV | OASIS STIX/TAXII 2.1 / CISA | Shipped |
+| Vendor-Agnostic `openai_compatible` Auto-Discover & Local SLM Profile | Agentic-Soc | Shipped |
+| Proxied OpenAPI Docs (`/docs`, `/redoc`, `/openapi.json`) & `Docs & API` Page | Agentic-Soc | Shipped |
 
-## Database Tables (All 22 Tenant Tables RLS-Enforced)
+## Database Tables (All 23 Tenant Tables RLS-Enforced)
 
-- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `platform_settings`.
+- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `taxii_feeds`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `platform_settings`.
 
 ## Runtime Stack Constraints
 
