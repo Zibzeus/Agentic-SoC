@@ -416,3 +416,62 @@ export interface TotpSetupResult {
   secret: string
   otpauth_uri: string
 }
+
+export interface WorkflowPhaseTrace {
+  phase_id: string
+  name: string
+  agent: string
+  approval_required: boolean
+  status: string
+  approval_id?: string
+  tools_invoked: string[]
+  started_at_wib: string
+  completed_at_wib: string
+  summary: string
+}
+
+export interface WorkflowRunItem {
+  id: string
+  workflow_name: string
+  run_kind: string
+  target_type: string
+  target_id: string
+  status: string
+  autonomy_tier: string
+  demoted_reason: string | null
+  phases: WorkflowPhaseTrace[]
+  pending_approval_id: string | null
+  started_at_wib: string
+  completed_at_wib: string
+}
+
+export interface AttackGraphNode {
+  id: string
+  kind: 'case' | 'finding' | 'host' | 'ip' | 'user' | 'mitre' | 'ioc' | 'related_case'
+  label: string
+  meta: Record<string, unknown>
+}
+
+export interface AttackGraphEdge {
+  source: string
+  target: string
+  relation: string
+}
+
+export interface AttackGraphResponse {
+  case_id: string
+  nodes: AttackGraphNode[]
+  edges: AttackGraphEdge[]
+  shortest_path: string[]
+  blast_radius: {
+    findings: number
+    hosts: number
+    ips: number
+    users: number
+    mitre_techniques: number
+    iocs: number
+    related_cases: number
+    total_nodes: number
+    total_edges: number
+  }
+}

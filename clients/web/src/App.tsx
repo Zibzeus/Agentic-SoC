@@ -87,6 +87,7 @@ export default function App() {
     else if (ev.event_type === 'approval.updated') notify('Approval queue updated.')
     else if (ev.event_type === 'case.updated') notify('Case updated.')
     else if (ev.event_type === 'hunt.completed') notify('Deep hunt completed.')
+    else if (ev.event_type === 'workflow.updated') notify('Workflow run updated.')
     else if (ev.event_type === 'finops.budget_warning') notify('FinOps budget threshold warning triggered.')
     else if (ev.event_type === 'ti.resweep') notify('Threat intel re-sweep updated.')
   }, [notify])
@@ -366,7 +367,7 @@ export default function App() {
             {tab === 'ai' && <AiModels onNotify={notify} />}
             {tab === 'security' && <SecurityAndIdentity user={user} onNotify={notify} onUserUpdated={setUser} />}
             {tab === 'learning' && <LearningAndIntel onNotify={notify} />}
-            {tab === 'workflows' && <WorkflowsAndAgents />}
+            {tab === 'workflows' && <WorkflowsAndAgents refreshKey={refreshKey} onNotify={notify} />}
             {tab === 'evals' && <EvalsAndMock onNotify={notify} />}
           </div>
         </main>

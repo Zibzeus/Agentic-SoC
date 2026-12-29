@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from packages.shared.config import is_production, validate_runtime_env
+from packages.shared.logging_utils import configure_logging
 from packages.shared.nats_client import NatsBus
 from packages.shared.time_utils import format_wib, wib_now
 from services.api.core.auth import get_bootstrap_code
+from services.api.core.metrics import metrics_registry
 from services.api.db.session import DatabaseManager
 from services.api.routers import (
     approvals,
@@ -25,13 +28,14 @@ from services.api.routers import (
     integrations,
     mcp_server,
     memory_ti,
+    metrics,
     security,
     stream,
     triage,
     workflows,
 )
 
-logging.basicConfig(level=logging.INFO)
+configure_logging("api")
 logger = logging.getLogger(__name__)
 
 
@@ -59,10 +63,25 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
 
     app = FastAPI(
         title="Agentic-Soc Control Plane",
-        version="0.2.0",
+        version="0.4.0",
         description="Standalone SIEM-agnostic AGPL-3.0 Agentic SOC Platform.",
         lifespan=lifespan,
     )
+
+    @app.middleware("http")
+    async def record_metrics_middleware(request: Request, call_next):
+        start = time.perf_counter()
+        response = await call_next(request)
+        if request.url.path != "/metrics":
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            metrics_registry.record_http_request(
+                request.method,
+                str(route_path),
+                response.status_code,
+                time.perf_counter() - start,
+            )
+        return response
 
     app.add_middleware(
         CORSMiddleware,
@@ -82,7 +101,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
         return {
             "ok": True,
             "service": "agentic-soc-api",
-            "version": "0.2.0",
+            "version": "0.4.0",
             "env": os.getenv("ENV", "development"),
             "time_wib": format_wib(wib_now()),
         }
@@ -100,6 +119,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
     app.include_router(mcp_server.router)
     app.include_router(security.router)
     app.include_router(stream.router)
+    app.include_router(metrics.router)
     return app
 
 
