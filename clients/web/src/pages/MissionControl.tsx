@@ -9,6 +9,7 @@ import {
   InstallReadiness,
   LedgerVerification,
   ResweepMatch,
+  SlaSummary,
   SourceHealth
 } from '../api'
 import AlertRail from '../components/AlertRail'
@@ -41,6 +42,7 @@ export default function MissionControl({
   const [agents, setAgents] = useState<AgentDef[]>([])
   const [ledger, setLedger] = useState<LedgerVerification | null>(null)
   const [resweepHits, setResweepHits] = useState<ResweepMatch[]>([])
+  const [sla, setSla] = useState<SlaSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -56,9 +58,10 @@ export default function MissionControl({
       apiFetch<FinOpsSummary>('/api/v1/finops/summary'),
       apiFetch<AgentDef[]>('/api/v1/agents'),
       apiFetch<LedgerVerification>('/api/v1/ledger/verify'),
-      apiFetch<ResweepMatch[]>('/api/v1/threat-intel/resweep/matches')
+      apiFetch<ResweepMatch[]>('/api/v1/threat-intel/resweep/matches'),
+      apiFetch<SlaSummary>('/api/v1/sla/summary').catch(() => null)
     ])
-      .then(([r, s, a, c, f, fo, ag, lv, hits]) => {
+      .then(([r, s, a, c, f, fo, ag, lv, hits, slaRes]) => {
         setReadiness(r)
         setSources(s)
         setApprovals(a)
@@ -68,6 +71,7 @@ export default function MissionControl({
         setAgents(ag)
         setLedger(lv)
         setResweepHits(hits)
+        setSla(slaRes)
       })
       .catch((err) => setError(formatError(err)))
       .finally(() => setLoading(false))
@@ -93,6 +97,12 @@ export default function MissionControl({
           </p>
         </div>
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {sla && (
+            <span className={`vg-pill ${sla.breached_cases > 0 ? 'poor' : sla.at_risk_cases > 0 ? 'fair' : 'good'}`} style={{ fontFamily: 'var(--font-mono)' }}>
+              SLA {sla.on_track_cases} ok · {sla.at_risk_cases} risk · {sla.breached_cases} breach
+            </span>
+          )}
+          <span className="vg-pill" style={{ fontFamily: 'var(--font-mono)' }}>Syslog LAN :5514</span>
           {ledger && (
             <span className={`vg-pill ${ledger.valid ? 'good' : 'poor'}`} style={{ fontFamily: 'var(--font-mono)' }}>
               <Icon name="lock" size={11} />

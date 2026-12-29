@@ -135,6 +135,37 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
     }
   }
 
+  const handleAutoCorrelate = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await apiFetch<{ linked_findings: number; created_cases: string[]; updated_cases: string[] }>(
+        '/api/v1/cases/auto-correlate',
+        { method: 'POST' }
+      )
+      setMsg(`Auto-correlated ${res.linked_findings} finding(s): ${res.created_cases.length} new case(s), ${res.updated_cases.length} updated.`)
+      loadCases()
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleAiBrief = async () => {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await apiFetch<CaseItem>(`/api/v1/cases/${selected.id}/ai-brief`, { method: 'POST' })
+      applyUpdatedCase(updated, 'Generated live Epistemic Brief via Bifrost AI.')
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleHypothesis = async (index: number, status: 'open' | 'confirmed' | 'falsified') => {
     if (!selected) return
     setBusy(true)
@@ -254,7 +285,14 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
       ) : (
         <div className="grid gap-4 xl:grid-cols-12">
           <section className="vg-card xl:col-span-3 no-print" style={{ padding: '12px', maxHeight: '78vh', overflowY: 'auto' }}>
-            <h2 className="vg-eyebrow">Cases ({cases.length})</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '6px' }}>
+              <h2 className="vg-eyebrow" style={{ margin: 0 }}>Cases ({cases.length})</h2>
+              {!isReadonly && (
+                <button type="button" className="vg-btn" style={{ minHeight: '24px', fontSize: '0.6875rem', padding: '0 8px' }} disabled={busy} onClick={handleAutoCorrelate}>
+                  Auto-Correlate
+                </button>
+              )}
+            </div>
             {cases.length === 0 ? (
               <p style={{ fontSize: '0.8125rem', color: 'var(--tx3)', margin: 0 }}>Escalate a device in Triage to open a case.</p>
             ) : (
@@ -324,6 +362,17 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                       >
                         Attack Graph
                       </button>
+                      {!isReadonly && (
+                        <button
+                          type="button"
+                          className="vg-btn"
+                          style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                          disabled={busy}
+                          onClick={handleAiBrief}
+                        >
+                          {busy ? 'Working…' : 'AI Brief'}
+                        </button>
+                      )}
                       <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleExport('json')}>
                         Export JSON
                       </button>

@@ -143,6 +143,36 @@ SETTING_SPECS: list[dict[str, Any]] = [
         "high_risk": False,
         "description": "Extra browser origins allowed for cross-origin API calls (e.g., http://10.100.31.12:7100).",
     },
+    {
+        "key": "syslog_listener_enabled",
+        "label": "LAN Syslog Listener (UDP/TCP 5514)",
+        "category": "Telemetry & Automation",
+        "type": "bool",
+        "env_var": "SYSLOG_LISTENER_ENABLED",
+        "default": True,
+        "high_risk": False,
+        "description": "Enables live RFC 5424 / RFC 3164 / CEF / LEEF syslog ingestion on LAN port 5514.",
+    },
+    {
+        "key": "syslog_allowed_cidrs",
+        "label": "Syslog Allowed Source CIDRs",
+        "category": "Telemetry & Automation",
+        "type": "string_list",
+        "env_var": "SYSLOG_ALLOWED_CIDRS",
+        "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32"],
+        "high_risk": True,
+        "description": "Source IP CIDR allowlist permitted to send UDP/TCP Syslog packets to port 5514.",
+    },
+    {
+        "key": "auto_case_correlation_enabled",
+        "label": "Auto-Case Correlation (Critical/High)",
+        "category": "Telemetry & Automation",
+        "type": "bool",
+        "env_var": "AUTO_CASE_CORRELATION_ENABLED",
+        "default": True,
+        "high_risk": False,
+        "description": "Automatically groups critical/high findings sharing host or IP within a 60-minute window into a Case.",
+    },
 ]
 
 SPEC_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SETTING_SPECS}

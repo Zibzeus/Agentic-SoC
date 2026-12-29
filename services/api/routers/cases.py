@@ -34,6 +34,7 @@ from services.api.core.cases import (
     update_case,
     update_case_hypothesis,
 )
+from services.api.core.correlation import auto_correlate_findings, generate_case_ai_brief
 from services.api.core.governance import list_ledger_entries
 from services.api.core.graph import build_case_attack_graph
 from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
@@ -247,3 +248,37 @@ async def api_case_graph(
     if graph is None:
         raise HTTPException(status_code=404, detail="Case not found.")
     return graph
+
+
+@router.post("/auto-correlate")
+async def api_auto_correlate(
+    request: Request,
+    window_minutes: int = Query(default=60, ge=5, le=1440),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict:
+    res = await auto_correlate_findings(
+        session, tenant_id=actor.tenant_id, actor=actor.username, window_minutes=window_minutes
+    )
+    if res["linked_findings"] > 0:
+        await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", "auto-correlate")
+    return res
+
+
+@router.post("/{case_id}/ai-brief", response_model=CaseRead)
+async def api_generate_case_ai_brief(
+    case_id: str,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> CaseRead:
+    try:
+        updated = await generate_case_ai_brief(
+            session, tenant_id=actor.tenant_id, case_id=case_id, actor=actor.username
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI Brief generation failed: {exc}") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return updated

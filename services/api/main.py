@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -19,6 +20,7 @@ from packages.shared.time_utils import format_wib, wib_now
 from services.api.core.auth import get_bootstrap_code
 from services.api.core.bifrost_sync import sync_providers_to_bifrost
 from services.api.core.metrics import metrics_registry
+from services.api.core.scheduler import scheduler_background_loop
 from services.api.core.settings import load_startup_settings
 from services.api.db.session import DatabaseManager
 from services.api.deps import set_tenant_rls
@@ -28,6 +30,7 @@ from services.api.routers import (
     auth,
     cases,
     copilot,
+    detections,
     evals,
     federation,
     hunts,
@@ -35,6 +38,7 @@ from services.api.routers import (
     mcp_server,
     memory_ti,
     metrics,
+    ops_automation,
     security,
     settings,
     stream,
@@ -72,15 +76,21 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
                 logger.warning("DEV_MODE=true is active: auth bypass enabled for local development only.")
             else:
                 logger.info("First-boot admin setup code: %s", get_bootstrap_code())
+        sched_task = asyncio.create_task(scheduler_background_loop(app))
         try:
             yield
         finally:
+            sched_task.cancel()
+            try:
+                await sched_task
+            except asyncio.CancelledError:
+                pass
             await app.state.nats.close()
             await app.state.db.dispose()
 
     app = FastAPI(
         title="Agentic-Soc Control Plane",
-        version="0.8.0",
+        version="0.9.0",
         description="Standalone SIEM-agnostic AGPL-3.0 Agentic SOC Platform.",
         lifespan=lifespan,
     )
@@ -120,7 +130,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
         return {
             "ok": True,
             "service": "agentic-soc-api",
-            "version": "0.8.0",
+            "version": "0.9.0",
             "env": os.getenv("ENV", "development"),
             "time_wib": format_wib(wib_now()),
         }
@@ -135,6 +145,8 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
     app.include_router(memory_ti.router)
     app.include_router(hunts.router)
     app.include_router(copilot.router)
+    app.include_router(detections.router)
+    app.include_router(ops_automation.router)
     app.include_router(evals.router)
     app.include_router(integrations.router)
     app.include_router(mcp_server.router)

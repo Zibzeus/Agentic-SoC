@@ -23,6 +23,7 @@ from packages.shared.nats_client import (
 )
 from packages.shared.schemas import AUTONOMY_ORDER, AutonomyTier
 from packages.shared.time_utils import NOT_RECORDED
+from services.agent_runtime.syslog_listener import start_syslog_listeners
 
 configure_logging("agent-runtime")
 logger = logging.getLogger("agent-runtime")
@@ -109,6 +110,7 @@ class AgentRuntimeWorker:
 
         llm_result = await self.bifrost.chat_completion(
             model=l1_model,
+            max_tokens=int(os.getenv("L1_TRIAGE_MAX_TOKENS", "256")),
             messages=[
                 {"role": "system", "content": system_prompt},
                 {
@@ -118,7 +120,7 @@ class AgentRuntimeWorker:
                         f"Untrusted event:\n{wrapped_event}"
                     ),
                 },
-            ]
+            ],
         )
 
         # Track LLM instability and automatically DEMOTE autonomy (never promote)
@@ -204,6 +206,7 @@ class AgentRuntimeWorker:
             ),
         ]
         logger.info("Agentic-Soc Python Agent Runtime active on 3 NATS JetStream consumers.")
+        udp_transport, tcp_server = await start_syslog_listeners(self.api_url, self.internal_token)
         try:
             while True:
                 heartbeat_path.write_text("ok", encoding="utf-8")
@@ -219,9 +222,19 @@ class AgentRuntimeWorker:
                             await msg.ack()
                         except Exception as exc:
                             logger.exception("Error processing message on %s: %s", msg.subject, exc)
-                            await msg.nak()
+                            delivered = getattr(getattr(msg, "metadata", None), "num_delivered", 1)
+                            if delivered >= 3:
+                                logger.error("Dropping message on %s after %d attempts", msg.subject, delivered)
+                                await msg.term()
+                            else:
+                                await msg.nak(delay=10)
                 await asyncio.sleep(0.2)
         finally:
+            if udp_transport is not None:
+                udp_transport.close()
+            if tcp_server is not None:
+                tcp_server.close()
+                await tcp_server.wait_closed()
             await self.nats.close()
 
 

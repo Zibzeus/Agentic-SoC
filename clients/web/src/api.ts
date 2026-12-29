@@ -693,3 +693,103 @@ export interface CopilotChatResponse {
     verdicts: number
   }
 }
+
+export interface NotificationChannel {
+  id: string
+  tenant_id: string
+  name: string
+  channel_type: 'telegram' | 'slack' | 'discord' | 'teams' | 'webhook'
+  target_url_set: boolean
+  secret_set: boolean
+  chat_id: string
+  events: string[]
+  enabled: boolean
+  last_sent_at_wib: string
+  last_status: string
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface NotificationDelivery {
+  id: string
+  channel_id: string
+  channel_name: string
+  event_type: string
+  status: string
+  detail: string
+  created_at_wib: string
+}
+
+export interface ScheduledJob {
+  id: string
+  tenant_id: string
+  job_kind: string
+  name: string
+  interval_minutes: number
+  enabled: boolean
+  config: Record<string, unknown>
+  last_run_at_wib: string
+  next_run_at_wib: string
+  last_status: string
+  last_summary: string
+  updated_by: string
+  updated_at_wib: string
+}
+
+export interface DetectionRule {
+  id: string
+  tenant_id: string
+  name: string
+  rule_type: 'sigma' | 'yara'
+  severity: string
+  description: string
+  rule_content: string
+  mitre_techniques: string[]
+  enabled: boolean
+  match_count: number
+  last_matched_at_wib: string
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface DetectionScanResult {
+  rule_id: string
+  rule_name: string
+  rule_type: string
+  scanned_findings: number
+  match_count: number
+  matches: Array<{
+    finding_id: string
+    title: string
+    severity: string
+    entity_host: string
+    entity_ip: string
+    created_at_wib: string
+  }>
+}
+
+export interface SlaCaseItem {
+  case_id: string
+  title: string
+  severity: string
+  status: string
+  ack_target_min: number
+  resolve_target_min: number
+  age_min: number
+  mtta_min: number | null
+  mttr_min: number | null
+  sla_status: 'on_track' | 'at_risk' | 'breached' | 'met'
+  breached: boolean
+  created_at_wib: string
+}
+
+export interface SlaSummary {
+  total_cases: number
+  open_cases: number
+  on_track_cases: number
+  at_risk_cases: number
+  breached_cases: number
+  avg_mtta_min: number | string
+  avg_mttr_min: number | string
+  cases: SlaCaseItem[]
+}

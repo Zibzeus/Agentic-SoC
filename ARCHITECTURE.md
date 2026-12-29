@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & Event Bus"]
-        PG["PostgreSQL + pgvector<br/>23/23 FORCE RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>27/27 FORCE RLS Tables"]
         NATS["NATS JetStream<br/>(SSE Fan-out)"]
         PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
     end
@@ -58,7 +58,7 @@ flowchart TB
 ## Core Design Principles
 
 1. **100% SIEM-Agnostic:** No hardcoded vendor endpoints. `services/connectors/siem_generic.py` auto-detects and normalizes **OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, and **Generic JSON**, plus configurable REST pull paths and containment dispatch endpoints.
-2. **Defense-in-Depth & Multi-Tenancy:** Every tenant-scoped PostgreSQL table (`23/23`) enforces `FORCE ROW LEVEL SECURITY` via `app.tenant_id` bound from JWT claims or HMAC webhook tenant context.
+2. **Defense-in-Depth & Multi-Tenancy:** Every tenant-scoped PostgreSQL table (`27/27`) enforces `FORCE ROW LEVEL SECURITY` via `app.tenant_id` bound from JWT claims or HMAC webhook tenant context.
 3. **Human-First Epistemic Rigor:** Zero-fabrication policy (`Not recorded` for unmeasured metrics or omitted confidence), competing hypotheses with falsification criteria, and explicit *What It Cannot See* blind spots.
 4. **4-Eyes Separation of Duties:** Destructive containment (`isolate_host`, `block_ip`, `disable_user`, `rtr_exec`) requires two distinct approvers; proposers can never self-approve regardless of role.
 5. **Post-Quantum Ready:** OpenSSL 3.5+ native **ML-KEM-768 (FIPS 203)** hybrid secret envelopes (`enc:v2-pq`), **ML-DSA-65 (FIPS 204)** forensic bundle signatures, `SHA-256` + `SHA3-512` canonical digests, `HS512` JWTs, and optional `X25519MLKEM768` TLS 1.3 Nginx termination.
@@ -93,10 +93,14 @@ flowchart TB
 | Proxied OpenAPI Docs (`/docs`, `/redoc`, `/openapi.json`) & `Docs & API` Page | Agentic-Soc | Shipped |
 | Bifrost Dynamic Provider Sync & Real End-to-End LLM Runtime (`llm_runtime.py`) | Agentic-Soc / Bifrost v2.2.x | Shipped |
 | Grounded Multi-Turn Copilot Chat (`POST /api/v1/copilot/chat`) | Agentic-Soc | Shipped |
+| Always-On Scheduler & Encrypted Outbound Alerting (`Alerts & Schedules`) | Agentic-Soc | Shipped |
+| Detection Engineering Studio (Sigma/YARA + AI Draft + Live Scanner) | Agentic-Soc | Shipped |
+| Hybrid Syslog / CEF / LEEF HTTP Batch & LAN UDP/TCP `:5514` Listener | Agentic-Soc | Shipped |
+| Auto-Case Correlation, AI Epistemic Brief & SLA Tracker (MTTA/MTTR) | Agentic-Soc | Shipped |
 
-## Database Tables (All 23 Tenant Tables RLS-Enforced)
+## Database Tables (All 27 Tenant Tables RLS-Enforced)
 
-- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `taxii_feeds`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `platform_settings`.
+- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `taxii_feeds`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`, `agent_skills`, `custom_agents`, `agent_swarms`, `swarm_runs`, `platform_settings`, `notification_channels`, `notification_deliveries`, `scheduled_jobs`, `detection_rules`.
 
 ## Runtime Stack Constraints
 

@@ -18,6 +18,8 @@ import AiModels from './pages/AiModels'
 import SecurityAndIdentity from './pages/SecurityAndIdentity'
 import PlatformConfig from './pages/PlatformConfig'
 import DocsAndApi from './pages/DocsAndApi'
+import DetectionStudio from './pages/DetectionStudio'
+import AlertsAndSchedules from './pages/AlertsAndSchedules'
 
 export type Tab =
   | 'mission'
@@ -32,6 +34,8 @@ export type Tab =
   | 'learning'
   | 'workflows'
   | 'evals'
+  | 'detections'
+  | 'alerts'
   | 'docs'
 
 interface NavItemDef {
@@ -47,11 +51,13 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'cases', label: 'Investigations', group: 'Operations', icon: 'cases' },
   { id: 'approvals', label: 'Approvals (4-Eyes)', group: 'Operations', icon: 'approvals' },
   { id: 'hunt', label: 'Deep Hunt & FinOps', group: 'Hunt & Intel', icon: 'hunt' },
+  { id: 'detections', label: 'Detection Studio', group: 'Hunt & Intel', icon: 'bolt' },
   { id: 'learning', label: 'Learning & TI', group: 'Hunt & Intel', icon: 'learning' },
   { id: 'sources', label: 'Integrations & MCP', group: 'Autonomy & Platform', icon: 'sources' },
   { id: 'ai', label: 'AI Models (Bifrost)', group: 'Autonomy & Platform', icon: 'sparkle' },
   { id: 'security', label: 'Security & Identity', group: 'Autonomy & Platform', icon: 'lock' },
   { id: 'workflows', label: 'Agents & Swarms', group: 'Autonomy & Platform', icon: 'workflows' },
+  { id: 'alerts', label: 'Alerts & Schedules', group: 'Autonomy & Platform', icon: 'alert' },
   { id: 'settings', label: 'Platform Config', group: 'Autonomy & Platform', icon: 'shield' },
   { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' },
   { id: 'docs', label: 'Docs & API', group: 'Autonomy & Platform', icon: 'book' }
@@ -281,7 +287,7 @@ export default function App() {
         <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>23/23</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>27/27</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>
@@ -378,6 +384,8 @@ export default function App() {
             {tab === 'learning' && <LearningAndIntel onNotify={notify} />}
             {tab === 'workflows' && <WorkflowsAndAgents refreshKey={refreshKey} onNotify={notify} />}
             {tab === 'settings' && <PlatformConfig onNotify={notify} />}
+            {tab === 'detections' && <DetectionStudio onNotify={notify} />}
+            {tab === 'alerts' && <AlertsAndSchedules onNotify={notify} />}
             {tab === 'evals' && <EvalsAndMock onNotify={notify} />}
             {tab === 'docs' && <DocsAndApi />}
           </div>

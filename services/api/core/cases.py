@@ -259,6 +259,8 @@ async def save_epistemic_brief(
         if brief.verdict and brief.verdict != "inconclusive"
         else CaseStatus.INVESTIGATING.value
     )
+    if row.sla_ack_at is None:
+        row.sla_ack_at = utc_now()
     row.updated_at = utc_now()
     await append_ledger_entry(
         session,
@@ -385,7 +387,12 @@ async def submit_case_verdict(
     row.confidence_pct = payload.confidence_pct
     row.epistemic_brief_json = brief.model_dump()
     row.status = CaseStatus.CLOSED.value if payload.close_case else CaseStatus.VERDICT.value
-    row.updated_at = utc_now()
+    now = utc_now()
+    if row.sla_ack_at is None:
+        row.sla_ack_at = now
+    if payload.close_case and row.sla_resolved_at is None:
+        row.sla_resolved_at = now
+    row.updated_at = now
 
     entity_key = (payload.entity_key or "").strip()
     if not entity_key and findings:

@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
 from fastapi import Depends, Header, HTTPException, Request, status
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import is_production
@@ -28,11 +28,22 @@ class AuthContext:
     actor_type: str = "human"
 
 
+def _reapply_tenant_rls(sync_session, transaction, connection) -> None:
+    """Re-bind transaction-local app.tenant_id whenever a new transaction begins on a pooled connection."""
+    tid = sync_session.info.get("rls_tenant_id")
+    if tid and connection.dialect.name == "postgresql":
+        connection.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tid})
+
+
 async def set_tenant_rls(session: AsyncSession, tenant_id: str) -> None:
-    """Bind app.tenant_id on the current PostgreSQL transaction so RLS enforces isolation."""
+    """Bind app.tenant_id transaction-locally so RLS survives commits and never bleeds across pooled connections."""
+    session.info["rls_tenant_id"] = tenant_id
+    if not session.info.get("_rls_hook_attached"):
+        event.listen(session.sync_session, "after_begin", _reapply_tenant_rls)
+        session.info["_rls_hook_attached"] = True
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
-        await session.execute(text("SELECT set_config('app.tenant_id', :tid, false)"), {"tid": tenant_id})
+        await session.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": tenant_id})
 
 
 async def set_auth_lookup_context(session: AsyncSession) -> None:
@@ -110,6 +121,7 @@ async def get_tenant_db(
         try:
             yield session
         finally:
+            session.info.pop("rls_tenant_id", None)
             bind = session.get_bind()
             if bind is not None and bind.dialect.name == "postgresql":
                 try:
