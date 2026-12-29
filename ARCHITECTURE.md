@@ -79,6 +79,10 @@ flowchart TB
 | Bounded Deep Hunt + FinOps Budget Policy & Ollama Fallback | Agentic-Soc / Wazuh-Autopilot | Shipped |
 | RBAC, User Lifecycle, Encrypted TOTP 2FA & PQC CBOM | Agentic-Soc | Shipped |
 | Verdict Memory (`pgvector`) & Retrospective TI/KEV Re-Sweep | Vigil SOC / AiSOC | Shipped |
+| Autonomous Workflow Execution Engine & 4-Eyes HITL Resume | Agentic-Soc | Shipped |
+| Interactive Entity & Attack Graph (Pure SVG, BFS Shortest Path) | Agentic-Soc | Shipped |
+| Authenticated Prometheus `/metrics` & Structured JSON Logging | Agentic-Soc | Shipped |
+| Encrypted Backup/Restore CLI (`tools/backup_restore.py`) | Agentic-Soc | Shipped |
 
 ## Database Tables (All 17 Tenant Tables RLS-Enforced)
 
@@ -89,3 +93,4 @@ flowchart TB
 - **Backend, API, Worker, MCP Runner, Agent Runtime:** 100% Python 3.12 (FastAPI, Pydantic v2, SQLAlchemy 2.0 async, OpenSSL 3.5+).
 - **Frontend Console:** React 18 + Vite + Tailwind CSS + TypeScript (`clients/web`).
 - **Timestamps:** Stored in UTC ISO-8601; presented to analysts in WIB (`Asia/Jakarta`, `UTC+7`) where appropriate.
+- **Core Backend Modules (Sprint 6 / `v0.4.0`):** `services/api/core/workflows.py`, `services/api/core/graph.py`, `services/api/core/metrics.py`, `services/api/routers/metrics.py`, `packages/shared/logging_utils.py`, and `tools/backup_restore.py`.

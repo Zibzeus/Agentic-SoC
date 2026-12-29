@@ -1,4 +1,4 @@
-"""Declarative WORKFLOW.md & YAML Agent Manifests browser and run dispatcher."""
+"""Declarative WORKFLOW.md & YAML Agent Manifests browser, execution, and HITL resume routes."""
 
 from __future__ import annotations
 
@@ -13,20 +13,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.definitions import load_all_agents, load_all_workflows
 from packages.shared.nats_client import SUBJECT_WORKFLOW_RUN
-from packages.shared.time_utils import format_wib, utc_now
+from packages.shared.schemas import Role
+from packages.shared.time_utils import utc_now
 from services.api.core.governance import append_ledger_entry
+from services.api.core.workflows import (
+    WorkflowResumeError,
+    execute_workflow_run,
+    serialize_workflow_run,
+)
 from services.api.db.models import WorkflowRunModel
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
+from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
 
 
 class WorkflowRunRequest(BaseModel):
     target_type: str = "case"
     target_id: str
     autonomy_tier: str = "enrich_triage"
+    execute_inline: bool = True
 
 
 @router.get("/workflows")
@@ -46,7 +59,7 @@ async def api_run_workflow(
     workflow_name: str,
     req: WorkflowRunRequest,
     request: Request,
-    actor: AuthContext = Depends(get_current_actor),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     wfs = load_all_workflows(REPO_ROOT / "workflows")
@@ -86,7 +99,25 @@ async def api_run_workflow(
             "target_id": req.target_id,
         },
     )
+
+    if req.execute_inline:
+        executed = await execute_workflow_run(
+            session,
+            run_id=run_id,
+            tenant_id=actor.tenant_id,
+            actor=actor.username,
+            resume=False,
+        )
+        await request.app.state.nats.publish_ui_event(actor.tenant_id, "workflow.updated", run_id)
+        if executed.get("pending_approval_id"):
+            await request.app.state.nats.publish_ui_event(
+                actor.tenant_id, "approval.updated", str(executed["pending_approval_id"])
+            )
+        return {**executed, "run_id": run_id, "nats_dispatched": dispatched}
+
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "workflow.updated", run_id)
     return {
+        "id": run_id,
         "run_id": run_id,
         "workflow_name": wf.name,
         "status": "queued",
@@ -106,19 +137,64 @@ async def api_list_runs(
         .limit(100)
     )
     rows = (await session.execute(stmt)).scalars().all()
-    return [
-        {
-            "id": r.id,
-            "workflow_name": r.workflow_name,
-            "run_kind": r.run_kind,
-            "target_type": r.target_type,
-            "target_id": r.target_id,
-            "status": r.status,
-            "autonomy_tier": r.autonomy_tier,
-            "demoted_reason": r.demoted_reason,
-            "result": r.result_json or {},
-            "started_at_wib": format_wib(r.started_at),
-            "completed_at_wib": format_wib(r.completed_at),
-        }
-        for r in rows
-    ]
+    return [serialize_workflow_run(r) for r in rows]
+
+
+@router.get("/runs/{run_id}")
+async def api_get_run(
+    run_id: str,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    row = await session.get(WorkflowRunModel, run_id)
+    if row is None or row.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=404, detail="Workflow run not found.")
+    return serialize_workflow_run(row)
+
+
+@router.post("/runs/{run_id}/execute")
+async def api_execute_run(
+    run_id: str,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        executed = await execute_workflow_run(
+            session,
+            run_id=run_id,
+            tenant_id=actor.tenant_id,
+            actor=actor.username,
+            resume=False,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "workflow.updated", run_id)
+    if executed.get("pending_approval_id"):
+        await request.app.state.nats.publish_ui_event(
+            actor.tenant_id, "approval.updated", str(executed["pending_approval_id"])
+        )
+    return executed
+
+
+@router.post("/runs/{run_id}/resume")
+async def api_resume_run(
+    run_id: str,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        resumed = await execute_workflow_run(
+            session,
+            run_id=run_id,
+            tenant_id=actor.tenant_id,
+            actor=actor.username,
+            resume=True,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkflowResumeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "workflow.updated", run_id)
+    return resumed

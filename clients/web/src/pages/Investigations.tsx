@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { apiFetch, ApprovalItem, CaseItem, downloadFile, formatError, LedgerEntry, LedgerVerification } from '../api'
+import AttackGraph from '../components/AttackGraph'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { Icon } from '../components/Icons'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
@@ -28,6 +29,7 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
   const isReadonly = userRole === 'readonly'
   const [cases, setCases] = useState<CaseItem[]>([])
   const [selected, setSelected] = useState<CaseItem | null>(null)
+  const [viewMode, setViewMode] = useState<'brief' | 'graph'>('brief')
   const [verify, setVerify] = useState<LedgerVerification | null>(null)
   const [replay, setReplay] = useState<LedgerEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -306,6 +308,22 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                       </div>
                     </div>
                     <div className="no-print" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={`vg-btn${viewMode === 'brief' ? ' vg-btn-primary' : ''}`}
+                        style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                        onClick={() => setViewMode('brief')}
+                      >
+                        Brief
+                      </button>
+                      <button
+                        type="button"
+                        className={`vg-btn${viewMode === 'graph' ? ' vg-btn-primary' : ''}`}
+                        style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                        onClick={() => setViewMode('graph')}
+                      >
+                        Attack Graph
+                      </button>
                       <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleExport('json')}>
                         Export JSON
                       </button>
@@ -354,6 +372,8 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                     ))}
                   </div>
                 </section>
+
+                {viewMode === 'graph' && <AttackGraph caseId={selected.id} />}
 
                 <section className="vg-card" style={{ padding: '16px 18px' }}>
                   <h3 className="vg-section-title" style={{ marginBottom: '10px' }}>

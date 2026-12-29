@@ -1,6 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Release](https://img.shields.io/badge/Release-v0.4.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.4.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -66,6 +67,9 @@ flowchart LR
 | **Enterprise Identity & RLS** | RBAC (`admin`, `containment_approver`, `tier2_analyst`, `tier1_analyst`, `readonly`), full user lifecycle management, encrypted TOTP 2FA, and PostgreSQL **Row-Level Security (`FORCE ROW LEVEL SECURITY`) on 17/17 tenant tables**. |
 | **3-Layer Forensic Bundle Export** | One-click JSON bundle (UTC ISO-8601), executive Markdown report (WIB / `UTC+7`), browser `@media print` CSS, and offline verification CLI (`tools/verify_bundle.py`). |
 | **System of Learning & TI Re-Sweep** | Verdict memory upsert/supersede per `(tenant_id, case_id)` in `pgvector` and retrospective Threat Intel / CISA KEV re-sweep over historical findings. |
+| **Autonomous Workflow Engine & HITL Gate** | Step-by-step `WORKFLOW.md` execution (`services/api/core/workflows.py` + `agent-runtime`), automatic `awaiting_approval` pause with linked 4-Eyes proposal, controlled `POST /api/v1/runs/{id}/resume`, and Live Run Timeline UI. |
+| **Interactive Entity & Attack Graph** | Pure-SVG zero-dependency correlation graph inside **Investigations** (`GET /api/v1/cases/{id}/graph`): Blast Radius counters, zoom/pan, node-kind filters, BFS Shortest Hop Path tracer, and node inspector. |
+| **Observability & Encrypted DR CLI** | Authenticated Prometheus `/metrics`, structured JSON logging (`LOG_FORMAT=json`), and AES-256-GCM encrypted backup/verify/restore CLI (`tools/backup_restore.py`) covering PostgreSQL + PQC keys. |
 
 ---
 
@@ -188,6 +192,70 @@ Verification layers executed:
 Configure daily/monthly USD and daily token quotas per tenant under **AI Models → FinOps Tenant Budget Policy** (or `GET/PUT /api/v1/finops/policy`, `admin` role required for mutations):
 - **70% / 90% utilization:** Emits `finops.budget_warning` SSE alerts and records a ledger event.
 - **100% cap reached:** Automatically routes requests to local Ollama (`ollama_fallback_model`, `$0`) when enabled and reachable, tagging hunts with `budget_auto_fallback_ollama:<model>`. Fails closed with **HTTP `429`** if fallback is disabled or Ollama is unavailable.
+
+---
+
+## Autonomous Workflow Execution & HITL Pause/Resume
+
+Execute declarative `workflows/*/WORKFLOW.md` playbooks from **Workflows & Agents → Run Workflow** or `POST /api/v1/workflows/{workflow_name}/run`:
+- Phases execute sequentially with real case/finding telemetry and zero-fabrication (`Not recorded`) summaries recorded in the SHA-256 ledger.
+- When a phase has `approval_required: true`, the engine **auto-pauses** with status `awaiting_approval` and automatically queues a 4-Eyes proposal in **Approvals** linked to `run_id`.
+- Calling `POST /api/v1/runs/{run_id}/resume` before quorum is approved returns **HTTP `409`**; once 2 distinct approvers approve, resuming completes the remaining phases.
+
+---
+
+## Interactive Entity & Attack Graph
+
+Open any case under **Investigations → Attack Graph** (or `GET /api/v1/cases/{case_id}/graph?from_node=...&to_node=...`):
+- Maps tenant-isolated relations across `case`, `finding`, `host`, `ip`, `user`, `mitre`, `ioc`, and `related_case` overlaps.
+- Computes live **Blast Radius** counts and **BFS Shortest Hop Paths** using pure SVG (zero heavy graph libraries).
+
+---
+
+## Observability: Prometheus `/metrics` & Structured JSON Logging
+
+Set `LOG_FORMAT=json` (default in Docker Compose) for single-line structured JSON logs across `api` and `agent-runtime`.
+
+The Prometheus endpoint `GET /metrics` is **fail-closed** (HTTP `401` without credentials) and accepts `X-Metrics-Token` (matching `METRICS_SCRAPE_TOKEN`), `X-Agent-Internal-Token`, or a valid `Authorization: Bearer <JWT>`:
+
+```bash
+curl -sS -H "X-Metrics-Token: $METRICS_SCRAPE_TOKEN" http://127.0.0.1:7101/metrics | head -n 25
+```
+
+Exposed metrics include `agentic_soc_http_requests_total`, `agentic_soc_http_request_duration_seconds`, `agentic_soc_sse_active_connections`, `agentic_soc_pqc_enabled{alg=...}`, `agentic_soc_findings_total`, `agentic_soc_approvals_pending`, and `agentic_soc_workflow_runs_total{status=...}`.
+
+---
+
+## Encrypted Backup & Disaster Recovery (`tools/backup_restore.py`)
+
+Archives bundle `pg_dump` + PQC keys (`ML-KEM-768` & `ML-DSA-65`) + a `SHA-256` manifest inside an **AES-256-GCM + PBKDF2-HMAC-SHA512** (310,000 iterations) `.asocbak` file:
+
+```bash
+# Backup (passphrase via BACKUP_PASSPHRASE env or interactive prompt)
+BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py backup \
+  --output backups/agentic-soc-$(date +%F).asocbak \
+  --pg-container agentic-soc-postgres-1
+
+# Verify AES-GCM tag and SHA-256 manifest integrity
+BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py verify \
+  --input backups/agentic-soc-$(date +%F).asocbak
+
+# Restore preview (dry-run by default) & confirmed restore
+BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py restore \
+  --input backups/agentic-soc-$(date +%F).asocbak --dry-run
+BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py restore \
+  --input backups/agentic-soc-$(date +%F).asocbak --pg-container agentic-soc-postgres-1 --confirm
+```
+
+---
+
+## Production Deployment & Go-Live Runbook
+
+1. **Secrets & Environment:** Populate `.env` with strong random values for `JWT_SECRET_KEY`, `SECRETS_MASTER_KEY`, `AGENT_INTERNAL_TOKEN`, `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, `BOOTSTRAP_SETUP_CODE`, and `METRICS_SCRAPE_TOKEN`. Keep `ENV=production`, `DEV_MODE=false`, `CONTAINMENT_DRY_RUN=true`, and `MCP_STDIO_ENABLED=false` initially.
+2. **TLS 1.3 Hybrid PQC:** Mount certificates and enable [infra/docker/nginx-pqc-tls.conf](infra/docker/nginx-pqc-tls.conf) (`X25519MLKEM768`) behind your ingress firewall.
+3. **Database & RLS Verification:** Apply all migrations in `infra/database/migrations/` and confirm all `17/17` tenant tables enforce `FORCE ROW LEVEL SECURITY`.
+4. **Key Rotation & Backups:** Rotate integration secrets via `POST /api/v1/admin/secrets/rotate` (`enc:v2-pq`), rotate HMAC webhook secrets per source, and schedule daily encrypted `.asocbak` backups off-host (plus periodic `verify` drills).
+5. **Health & Monitoring:** Alert on `/healthz` non-200, container health checks (`7/7 healthy`), elevated `5xx` rates, `agentic_soc_approvals_pending`, and `finops.budget_warning` SSE events.
 
 ---
 

@@ -14,6 +14,7 @@ import httpx
 from packages.shared.config import validate_runtime_env
 from packages.shared.definitions import load_all_agents, load_all_workflows, wrap_untrusted_tool_result
 from packages.shared.llm_gateway import BifrostClient
+from packages.shared.logging_utils import configure_logging
 from packages.shared.nats_client import (
     SUBJECT_FINDING_INGESTED,
     SUBJECT_TI_RESWEEP,
@@ -23,7 +24,7 @@ from packages.shared.nats_client import (
 from packages.shared.schemas import AUTONOMY_ORDER, AutonomyTier
 from packages.shared.time_utils import NOT_RECORDED
 
-logging.basicConfig(level=logging.INFO)
+configure_logging("agent-runtime")
 logger = logging.getLogger("agent-runtime")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -143,17 +144,26 @@ class AgentRuntimeWorker:
             logger.error("Failed to auto-demote source %s: %s", source_id, exc)
 
     async def handle_workflow_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(payload.get("run_id", "")).strip()
+        tenant_id = str(payload.get("tenant_id", "default-soc"))
         wf_name = str(payload.get("workflow_name", ""))
-        wf = self.workflows.get(wf_name)
-        if not wf:
-            return {"status": "error", "detail": f"Unknown workflow '{wf_name}'"}
-        return {
-            "status": "completed",
-            "workflow_name": wf.name,
-            "run_kind": wf.run_kind,
-            "phases_executed": [p.id for p in wf.phases],
-            "hitl_gated_phases": [p.id for p in wf.phases if p.approval_required],
-        }
+        if not run_id:
+            return {"status": "error", "detail": "Missing run_id in workflow event."}
+        if not self.internal_token:
+            return {"status": "error", "detail": "AGENT_INTERNAL_TOKEN not configured."}
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                r = await client.post(
+                    f"{self.api_url}/api/v1/runs/{run_id}/execute",
+                    headers=self._api_headers(tenant_id),
+                )
+                r.raise_for_status()
+                body = r.json()
+                logger.info("Executed workflow run %s (%s) -> %s", run_id, wf_name, body.get("status"))
+                return body
+        except Exception as exc:
+            logger.error("Failed to execute workflow run %s: %s", run_id, exc)
+            return {"status": "error", "run_id": run_id, "detail": str(exc)}
 
     async def handle_resweep_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         logger.info("Received TI resweep notification for IOC %s", payload.get("value"))

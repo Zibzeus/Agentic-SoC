@@ -35,6 +35,7 @@ from services.api.core.cases import (
     update_case_hypothesis,
 )
 from services.api.core.governance import list_ledger_entries
+from services.api.core.graph import build_case_attack_graph
 from services.api.deps import AuthContext, get_current_actor, get_tenant_db, require_roles
 
 router = APIRouter(prefix="/api/v1/cases", tags=["cases"])
@@ -226,3 +227,23 @@ async def api_case_replay(
     session: AsyncSession = Depends(get_tenant_db),
 ) -> list[LedgerEntryRead]:
     return await list_ledger_entries(session, tenant_id=actor.tenant_id, case_id=case_id, limit=300)
+
+
+@router.get("/{case_id}/graph")
+async def api_case_graph(
+    case_id: str,
+    from_node: str | None = Query(default=None),
+    to_node: str | None = Query(default=None),
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict:
+    graph = await build_case_attack_graph(
+        session,
+        case_id=case_id,
+        tenant_id=actor.tenant_id,
+        from_node=from_node,
+        to_node=to_node,
+    )
+    if graph is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    return graph
