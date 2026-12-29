@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.crypto import decrypt_secret, encrypt_secret
 from packages.shared.nats_client import SUBJECT_FINDING_INGESTED
+from packages.shared.runtime_config import get_bool_setting
 from packages.shared.schemas import (
     AutonomyUpdateRequest,
     InstallReadinessRead,
@@ -22,6 +23,8 @@ from packages.shared.schemas import (
     SourceKind,
     WebhookSecretRotateRead,
 )
+from services.api.core.alerting import dispatch_alert_event
+from services.api.core.correlation import auto_correlate_findings
 from services.api.core.federation import (
     create_or_update_source,
     evaluate_install_readiness,
@@ -49,6 +52,7 @@ from services.connectors.siem_generic import (
     normalize_siem_record,
     verify_webhook_hmac,
 )
+from services.connectors.syslog_parser import parse_syslog_batch
 
 router = APIRouter(prefix="/api/v1", tags=["federation"])
 
@@ -390,3 +394,98 @@ async def api_receive_webhook(
         actor_name=f"webhook:{source_id}",
         payload_format=payload_format,
     )
+
+
+@router.post("/ingest/syslog/{source_id}", status_code=status.HTTP_201_CREATED)
+async def api_ingest_syslog(
+    source_id: str,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    raw_bytes = await request.body()
+    ct = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ct:
+        try:
+            body = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
+        if isinstance(body, dict) and isinstance(body.get("lines"), list):
+            raw_text = "\n".join(str(x) for x in body["lines"])
+        elif isinstance(body, dict) and body.get("raw"):
+            raw_text = str(body["raw"])
+        else:
+            raw_text = json.dumps(body)
+    else:
+        raw_text = raw_bytes.decode("utf-8", errors="replace")
+
+    source = await session.get(SourceModel, source_id)
+    if source is None:
+        source = SourceModel(
+            id=source_id,
+            tenant_id=actor.tenant_id,
+            name="LAN Syslog / CEF / LEEF" if source_id == "src-syslog-lan" else source_id,
+            kind=SourceKind.WEBHOOK.value,
+            enabled=True,
+            autonomy_tier="enrich_triage",
+            health_state="healthy",
+        )
+        session.add(source)
+        await session.commit()
+        await set_tenant_rls(session, actor.tenant_id)
+    elif source.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=403, detail="Cross-tenant source access forbidden.")
+
+    parsed_items = parse_syslog_batch(
+        raw_text, source_id=source_id, tenant_id=actor.tenant_id, max_lines=200
+    )
+    if not parsed_items:
+        raise HTTPException(status_code=400, detail="No valid syslog/CEF/LEEF/NDJSON lines found.")
+
+    ingested_ids: list[str] = []
+    crit_titles: list[str] = []
+    for item in parsed_items:
+        finding = await ingest_finding(
+            session,
+            payload=item,
+            actor=f"syslog:{actor.username}",
+        )
+        ingested_ids.append(finding.id)
+        if finding.severity.value == "critical":
+            crit_titles.append(finding.title)
+        await request.app.state.nats.publish(
+            SUBJECT_FINDING_INGESTED,
+            {
+                "tenant_id": actor.tenant_id,
+                "finding_id": finding.id,
+                "source_id": source_id,
+                "autonomy_tier": source.autonomy_tier,
+                "severity": finding.severity.value,
+            },
+        )
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", ingested_ids[-1])
+    await record_source_attempt(session, source=source, succeeded=True, received_data=True)
+
+    correlated = None
+    if get_bool_setting("auto_case_correlation_enabled", "AUTO_CASE_CORRELATION_ENABLED", True):
+        await set_tenant_rls(session, actor.tenant_id)
+        correlated = await auto_correlate_findings(session, tenant_id=actor.tenant_id, actor="system:correlator")
+
+    if crit_titles:
+        await set_tenant_rls(session, actor.tenant_id)
+        await dispatch_alert_event(
+            session,
+            tenant_id=actor.tenant_id,
+            event_type="critical_finding",
+            title=f"{len(crit_titles)} critical syslog finding(s)",
+            body="; ".join(crit_titles[:3]),
+            metadata={"source_id": source_id, "finding_ids": ingested_ids[:5]},
+        )
+
+    return {
+        "source_id": source_id,
+        "parsed": len(parsed_items),
+        "ingested": len(ingested_ids),
+        "finding_ids": ingested_ids,
+        "correlated": correlated,
+    }

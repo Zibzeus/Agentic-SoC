@@ -145,7 +145,8 @@ class BifrostClient:
                 )
                 resp.raise_for_status()
                 data = resp.json()
-                content = data["choices"][0]["message"]["content"]
+                msg = data["choices"][0]["message"]
+                content = (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
                 raw_usage = data.get("usage") or {}
                 p_tok = int(raw_usage.get("prompt_tokens") or estimate_tokens(prompt_text))
                 c_tok = int(raw_usage.get("completion_tokens") or estimate_tokens(content))
