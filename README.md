@@ -1,7 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v0.4.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.4.0)
+[![Release](https://img.shields.io/badge/Release-v0.5.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v0.5.0)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -70,6 +70,9 @@ flowchart LR
 | **Autonomous Workflow Engine & HITL Gate** | Step-by-step `WORKFLOW.md` execution (`services/api/core/workflows.py` + `agent-runtime`), automatic `awaiting_approval` pause with linked 4-Eyes proposal, controlled `POST /api/v1/runs/{id}/resume`, and Live Run Timeline UI. |
 | **Interactive Entity & Attack Graph** | Pure-SVG zero-dependency correlation graph inside **Investigations** (`GET /api/v1/cases/{id}/graph`): Blast Radius counters, zoom/pan, node-kind filters, BFS Shortest Hop Path tracer, and node inspector. |
 | **Observability & Encrypted DR CLI** | Authenticated Prometheus `/metrics`, structured JSON logging (`LOG_FORMAT=json`), and AES-256-GCM encrypted backup/verify/restore CLI (`tools/backup_restore.py`) covering PostgreSQL + PQC keys. |
+| **Custom Agents, Skills & Agent Swarm** | 4-tab **Agents & Swarms** console backed by PostgreSQL RLS: CRUD Custom Agents, reusable SOC Skills Library (attach/detach per agent), and parallel **Agent Swarms** (Coordinator + 2–6 specialists) with budget/round caps. |
+| **Web Runtime Platform Config** | Admin-only **Platform Config** UI to flip 11 live flags (`CONTAINMENT_DRY_RUN`, `MCP_STDIO_ENABLED`, `PQC_HYBRID_ENVELOPE`, `MCP_ALLOWED_HOSTS`, `SWARM_MAX_AGENTS`, `CORS_ALLOWED_ORIGINS`, etc.) without editing code or restarting containers, synced instantly to `mcp-runner` and audited in the SHA-256 ledger. |
+| **LAN Publishing Gateway** | Nginx gateway binds `0.0.0.0:7100` (`WEB_BIND_HOST`) for team LAN access while PostgreSQL, NATS, Bifrost, `mcp-runner`, and direct API stay isolated on `127.0.0.1`. |
 
 ---
 
@@ -108,15 +111,17 @@ for f in infra/database/migrations/*.sql; do
 done
 ```
 
-### Local Service Ports (`127.0.0.1` only)
+### Service Ports & LAN Access
 
-| Service | Host URL | Purpose |
+Only the **Nginx Web Gateway** binds to `0.0.0.0:7100` (`WEB_BIND_HOST=0.0.0.0`, `WEB_PORT=7100`) so teammates on your LAN can open **`http://<HOST_LAN_IP>:7100`**. All internal data/control ports remain strictly on `127.0.0.1`:
+
+| Service | Binding / URL | Purpose |
 |---|---|---|
-| Web Console (`web`) | `http://127.0.0.1:7100` | React + Vite operator console & SSE proxy |
-| Control Plane API (`api`) | `http://127.0.0.1:7101` | FastAPI backend, `/mcp`, `/api/v1/*`, `/healthz` |
-| MCP Runner (`mcp-runner`) | `http://127.0.0.1:7102` | Isolated outbound HTTP/stdio MCP execution |
-| Bifrost LLM Gateway (`bifrost`) | `http://127.0.0.1:7108` | Multi-provider LLM router (Ollama / Cloud) |
-| PostgreSQL (`postgres`) | `127.0.0.1:5439` | Relational store + `pgvector` + 17 RLS tables |
+| Web Console & Gateway (`web`) | `0.0.0.0:7100` (`http://<LAN_IP>:7100`) | React + Vite console & proxy for `/api`, `/api/v1/stream`, `/mcp`, `/metrics`, `/healthz` |
+| Control Plane API (`api`) | `127.0.0.1:7101` | FastAPI backend (internal/local only) |
+| MCP Runner (`mcp-runner`) | `127.0.0.1:7102` | Isolated outbound HTTP/stdio MCP execution |
+| Bifrost LLM Gateway (`bifrost`) | `127.0.0.1:7108` | Multi-provider LLM router (Ollama / Cloud) |
+| PostgreSQL (`postgres`) | `127.0.0.1:5439` | Relational store + `pgvector` + **22 RLS tables** |
 | NATS JetStream (`nats`) | `127.0.0.1:4229` (`8229` monitor) | Event bus & SSE fan-out |
 
 > **Security Note:** Never commit `.env`, `.local-admin-creds`, `pqc-keys/`, `*.key`, `*.pem`, or `*.pub`. Keep `CONTAINMENT_DRY_RUN=true` and `MCP_STDIO_ENABLED=false` unless explicitly enabling live execution.
@@ -246,6 +251,36 @@ BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py restore \
 BACKUP_PASSPHRASE='...' python3 tools/backup_restore.py restore \
   --input backups/agentic-soc-$(date +%F).asocbak --pg-container agentic-soc-postgres-1 --confirm
 ```
+
+---
+
+## Custom Agents, Skills Library & Agent Swarms
+
+Navigate to **Agents & Swarms** (4 tabs, backed by PostgreSQL RLS):
+1. **Workflows & Runs:** Execute declarative `WORKFLOW.md` playbooks with 4-Eyes HITL pause/resume and Live Run Timeline.
+2. **Custom Agents:** Auto-seeds the 6 built-in SOC agents; create/edit/delete custom agents (`L1`/`L2`/`L3`, autonomy cap, model override, tools, system prompt) and attach/detach reusable **Skills** per agent (`PUT /api/v1/agents/custom/{id}/skills`).
+3. **Skills Library:** Auto-seeds 6 starter SOC skills (`mitre-attack-mapper`, `ioc-enrichment`, `epistemic-falsifier`, `kql-spl-query-builder`, `malware-triage`, `executive-brief-writer`); create, edit, enable/disable, or delete custom skills (`/api/v1/skills`).
+4. **Agent Swarms:** Assemble a **Coordinator** plus 2–6 specialist agents (`/api/v1/swarms`), launch parallel runs against any Case or Finding (`POST /api/v1/swarms/{id}/run`), and inspect each specialist's output, applied skills, and the Coordinator's epistemic synthesis.
+
+---
+
+## No-Code Web Runtime Platform Config
+
+Administrators can toggle runtime flags directly under **Platform Config** (`GET/PUT /api/v1/settings`, `POST /api/v1/settings/reset`) — **no code edits or container restarts required**. Changes persist per tenant in `platform_settings`, sync live to `mcp-runner` via `POST /settings/sync`, and are logged to the SHA-256 Decision Ledger.
+
+| Setting Key | Env Fallback | Default | Risk / Guardrail |
+|---|---|---|---|
+| `containment_dry_run` | `CONTAINMENT_DRY_RUN` | `true` | Confirmation dialog when setting `false` |
+| `mcp_stdio_enabled` | `MCP_STDIO_ENABLED` | `false` | Confirmation dialog when setting `true` |
+| `mcp_stdio_allowed_commands` | `MCP_STDIO_ALLOWED_COMMANDS` | `python3,uvx` | Strict executable allowlist |
+| `mcp_allowed_hosts` | `MCP_ALLOWED_HOSTS` | `127.0.0.1,localhost,...` | Wildcard `*` rejected in production |
+| `pqc_hybrid_envelope` | `PQC_HYBRID_ENVELOPE` | `true` | Confirmation dialog when disabling |
+| `jwt_allow_legacy_hs256` | `JWT_ALLOW_LEGACY_HS256` | `true` | Transition flag (`HS512` default signer) |
+| `bifrost_offline_fallback` | `BIFROST_OFFLINE_FALLBACK` | `false` | Dev fallback only (prod fail-closed) |
+| `log_format` | `LOG_FORMAT` | `json` | `json` or `text` |
+| `swarm_max_agents` | `SWARM_MAX_AGENTS` | `6` | Bounded `2..10` |
+| `swarm_default_budget_usd` | `SWARM_DEFAULT_BUDGET_USD` | `1.0` | Bounded `0.1..50.0` |
+| `cors_allowed_origins` | `CORS_ALLOWED_ORIGINS` | `[]` | Extra LAN origins (e.g. `http://10.100.31.12:7100`) |
 
 ---
 

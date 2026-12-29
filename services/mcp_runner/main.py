@@ -21,6 +21,11 @@ from pydantic import BaseModel, Field
 
 from packages.shared.config import is_production, validate_runtime_env
 from packages.shared.definitions import wrap_untrusted_tool_result
+from packages.shared.runtime_config import (
+    get_bool_setting,
+    get_list_setting,
+    set_runtime_overrides,
+)
 from services.connectors.siem_generic import GenericSiemConnector
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,8 +90,12 @@ breaker = CircuitBreaker()
 
 
 def _allowed_hosts() -> set[str]:
-    raw = os.getenv("MCP_ALLOWED_HOSTS", "127.0.0.1,localhost,host.docker.internal,api,mcp-runner")
-    return {h.strip().lower() for h in raw.split(",") if h.strip()}
+    hosts = get_list_setting(
+        "mcp_allowed_hosts",
+        "MCP_ALLOWED_HOSTS",
+        ["127.0.0.1", "localhost", "host.docker.internal", "api", "mcp-runner"],
+    )
+    return {h.strip().lower() for h in hosts if h.strip()}
 
 
 def _is_always_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -143,11 +152,11 @@ def _assert_egress_allowed(url: str) -> None:
 
 
 def _assert_stdio_allowed(command: str) -> str:
-    enabled = os.getenv("MCP_STDIO_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+    enabled = get_bool_setting("mcp_stdio_enabled", "MCP_STDIO_ENABLED", False)
     if not enabled:
         raise HTTPException(
             status_code=403,
-            detail="Stdio MCP execution is disabled (set MCP_STDIO_ENABLED=true to enable sandboxed stdio).",
+            detail="Stdio MCP execution is disabled (set MCP_STDIO_ENABLED=true or enable via Platform Config).",
         )
     cmd = command.strip()
     if not cmd or "/" in cmd or "\\" in cmd:
@@ -157,7 +166,7 @@ def _assert_stdio_allowed(command: str) -> str:
         raise HTTPException(status_code=403, detail=f"Shell executable '{cmd}' is forbidden in stdio sandbox.")
     allowed = {
         item.strip().lower()
-        for item in os.getenv("MCP_STDIO_ALLOWED_COMMANDS", "python3,uvx").split(",")
+        for item in get_list_setting("mcp_stdio_allowed_commands", "MCP_STDIO_ALLOWED_COMMANDS", ["python3", "uvx"])
         if item.strip()
     }
     if low not in allowed:
@@ -358,6 +367,15 @@ async def health() -> dict[str, Any]:
         "total_servers": len(catalog),
         "stdio_enabled": os.getenv("MCP_STDIO_ENABLED", "false").lower() in {"1", "true", "yes"},
     }
+
+
+@app.post("/settings/sync", dependencies=[Depends(require_internal_auth)])
+async def sync_settings(body: dict[str, Any]) -> dict[str, Any]:
+    overrides = body.get("overrides") if isinstance(body, dict) else {}
+    if not isinstance(overrides, dict):
+        raise HTTPException(status_code=400, detail="overrides must be a JSON object.")
+    set_runtime_overrides(overrides)
+    return {"ok": True, "override_keys": sorted(overrides.keys())}
 
 
 @app.get("/tools", dependencies=[Depends(require_internal_auth)])

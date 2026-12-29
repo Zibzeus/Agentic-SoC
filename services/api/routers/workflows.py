@@ -11,10 +11,11 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.shared.definitions import load_all_agents, load_all_workflows
+from packages.shared.definitions import load_all_workflows
 from packages.shared.nats_client import SUBJECT_WORKFLOW_RUN
 from packages.shared.schemas import Role
 from packages.shared.time_utils import utc_now
+from services.api.core.agents_swarm import list_custom_agents
 from services.api.core.governance import append_ledger_entry
 from services.api.core.workflows import (
     WorkflowResumeError,
@@ -49,9 +50,11 @@ async def api_list_workflows(actor: AuthContext = Depends(get_current_actor)) ->
 
 
 @router.get("/agents")
-async def api_list_agents(actor: AuthContext = Depends(get_current_actor)) -> list[dict[str, Any]]:
-    agents = load_all_agents(REPO_ROOT / "agents" / "manifests")
-    return [ag.model_dump() for ag in agents.values()]
+async def api_list_agents(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    return await list_custom_agents(session, tenant_id=actor.tenant_id)
 
 
 @router.post("/workflows/{workflow_name}/run", status_code=status.HTTP_202_ACCEPTED)
