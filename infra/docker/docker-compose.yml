@@ -122,9 +122,16 @@ services:
       SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-change-me-generate-32-byte-base64-key}
       SECRETS_KEY_ID: ${SECRETS_KEY_ID:-k1}
       SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
+      PQC_KEYS_DIR: /var/lib/agentic-soc/pqc-keys
+      PQC_KEY_ID: ${PQC_KEY_ID:-pq1}
+      PQC_HYBRID_ENVELOPE: ${PQC_HYBRID_ENVELOPE:-true}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS512}
+      JWT_ALLOW_LEGACY_HS256: ${JWT_ALLOW_LEGACY_HS256:-true}
       CONTAINMENT_DRY_RUN: ${CONTAINMENT_DRY_RUN:-true}
       RASTROSOC_BASE_URL: ${RASTROSOC_BASE_URL:-}
       RASTROSOC_API_TOKEN: ${RASTROSOC_API_TOKEN:-}
+    volumes:
+      - pqc_keys:/var/lib/agentic-soc/pqc-keys
     ports:
       - "127.0.0.1:7101:7101"
     healthcheck:
@@ -184,3 +191,4 @@ volumes:
   pgdata:
   natsdata:
   bifrost_data:
+  pqc_keys:

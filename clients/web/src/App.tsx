@@ -15,6 +15,7 @@ import LearningAndIntel from './pages/LearningAndIntel'
 import WorkflowsAndAgents from './pages/WorkflowsAndAgents'
 import EvalsAndMock from './pages/EvalsAndMock'
 import AiModels from './pages/AiModels'
+import SecurityAndIdentity from './pages/SecurityAndIdentity'
 
 export type Tab =
   | 'mission'
@@ -24,6 +25,7 @@ export type Tab =
   | 'approvals'
   | 'sources'
   | 'ai'
+  | 'security'
   | 'learning'
   | 'workflows'
   | 'evals'
@@ -44,6 +46,7 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'learning', label: 'Learning & TI', group: 'Hunt & Intel', icon: 'learning' },
   { id: 'sources', label: 'Integrations & MCP', group: 'Autonomy & Platform', icon: 'sources' },
   { id: 'ai', label: 'AI Models (Bifrost)', group: 'Autonomy & Platform', icon: 'sparkle' },
+  { id: 'security', label: 'Security & Identity', group: 'Autonomy & Platform', icon: 'lock' },
   { id: 'workflows', label: 'Workflows & Agents', group: 'Autonomy & Platform', icon: 'workflows' },
   { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' }
 ]
@@ -360,6 +363,7 @@ export default function App() {
             {tab === 'approvals' && <Approvals onNotify={notify} refreshKey={refreshKey} />}
             {tab === 'sources' && <SourcesAndMcp onNotify={notify} />}
             {tab === 'ai' && <AiModels onNotify={notify} />}
+            {tab === 'security' && <SecurityAndIdentity user={user} onNotify={notify} onUserUpdated={setUser} />}
             {tab === 'learning' && <LearningAndIntel onNotify={notify} />}
             {tab === 'workflows' && <WorkflowsAndAgents />}
             {tab === 'evals' && <EvalsAndMock onNotify={notify} />}

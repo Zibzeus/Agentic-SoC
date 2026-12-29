@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.pqc import pqc_capabilities, sign_ml_dsa_65
 from packages.shared.schemas import (
     ApprovalRead,
     ApprovalRequestCreate,
@@ -49,9 +50,9 @@ def _iso_to_wib(raw: str) -> str:
     return format_wib(parsed)
 
 
-def _canonical_json_sha256(payload: dict[str, Any]) -> str:
+def _canonical_json_hashes(payload: dict[str, Any]) -> tuple[str, str]:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(encoded).hexdigest(), hashlib.sha3_512(encoded).hexdigest()
 
 
 def default_epistemic_brief(finding_count: int) -> EpistemicBrief:
@@ -547,8 +548,16 @@ async def export_case_bundle(
         "case_ledger": [_serialize_ledger_row(r) for r in case_ledger_rows],
         "tenant_ledger_chain": [_serialize_ledger_row(r) for r in tenant_chain_rows],
     }
-    digest = _canonical_json_sha256(bundle_payload)
-    return {**bundle_payload, "bundle_sha256": digest}
+    digest_sha256, digest_sha3_512 = _canonical_json_hashes(bundle_payload)
+    result: dict[str, Any] = {
+        **bundle_payload,
+        "bundle_sha256": digest_sha256,
+        "bundle_sha3_512": digest_sha3_512,
+    }
+    if pqc_capabilities()["ml_dsa_65"]:
+        sig_msg = f"agentic-soc-bundle:v1:{digest_sha256}:{digest_sha3_512}".encode()
+        result["pqc_signature"] = sign_ml_dsa_65(sig_msg)
+    return result
 
 
 def render_case_markdown(bundle: dict[str, Any]) -> str:
@@ -567,6 +576,13 @@ def render_case_markdown(bundle: dict[str, Any]) -> str:
         f"- **Updated (WIB):** {_iso_to_wib(case['updated_at'])}",
         f"- **Exported (WIB):** {_iso_to_wib(bundle['exported_at'])}",
         f"- **Bundle SHA-256:** `{bundle['bundle_sha256']}`",
+        f"- **Bundle SHA3-512:** `{bundle.get('bundle_sha3_512') or NOT_RECORDED}`",
+        (
+            f"- **PQC Signature:** `{bundle['pqc_signature']['alg']} ({bundle['pqc_signature']['standard']}) "
+            f"key_id={bundle['pqc_signature']['key_id']}`"
+            if bundle.get("pqc_signature")
+            else f"- **PQC Signature:** {NOT_RECORDED}"
+        ),
         "",
         "## Executive Summary",
         "",

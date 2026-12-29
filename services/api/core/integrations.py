@@ -28,7 +28,7 @@ from packages.shared.schemas import (
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry
-from services.api.db.models import AIProviderConfigModel, IntegrationModel
+from services.api.db.models import AIProviderConfigModel, IntegrationModel, UserModel
 from services.mcp_runner.main import (
     RemoteMcpRequest,
     StdioMcpRequest,
@@ -657,6 +657,7 @@ async def rotate_tenant_secrets(
     kid = active_key_id()
     rotated_integrations = 0
     rotated_providers = 0
+    rotated_totp = 0
 
     int_rows = (
         await session.execute(select(IntegrationModel).where(IntegrationModel.tenant_id == tenant_id))
@@ -710,6 +711,25 @@ async def rotate_tenant_secrets(
             ai_row.updated_by = actor
             ai_row.updated_at = utc_now()
 
+    user_rows = (
+        await session.execute(select(UserModel).where(UserModel.tenant_id == tenant_id))
+    ).scalars().all()
+    for user in user_rows:
+        if user.totp_secret and needs_rotation(user.totp_secret):
+            plain = decrypt_secret(
+                user.totp_secret,
+                tenant_id=tenant_id,
+                record_id=user.id,
+                field_name="totp_secret",
+            )
+            user.totp_secret = encrypt_secret(
+                plain,
+                tenant_id=tenant_id,
+                record_id=user.id,
+                field_name="totp_secret",
+            )
+            rotated_totp += 1
+
     await append_ledger_entry(
         session,
         tenant_id=tenant_id,
@@ -719,6 +739,7 @@ async def rotate_tenant_secrets(
             "active_key_id": kid,
             "rotated_integration_fields": rotated_integrations,
             "rotated_ai_provider_keys": rotated_providers,
+            "rotated_totp_secrets": rotated_totp,
         },
     )
     await session.commit()
@@ -726,4 +747,5 @@ async def rotate_tenant_secrets(
         "active_key_id": kid,
         "rotated_integration_fields": rotated_integrations,
         "rotated_ai_provider_keys": rotated_providers,
+        "rotated_totp_secrets": rotated_totp,
     }
