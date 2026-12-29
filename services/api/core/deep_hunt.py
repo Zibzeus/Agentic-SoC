@@ -1,9 +1,10 @@
-"""Bounded Deep Hunt engine with hard max_rounds, max_tokens, and $ budget caps."""
+"""Bounded Deep Hunt engine with FinOps tenant budget policy & Ollama auto-fallback."""
 
 from __future__ import annotations
 
 import os
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -19,7 +20,10 @@ from packages.shared.schemas import (
     DeepHuntRead,
     DeepHuntRoundRead,
     EpistemicBrief,
+    FinOpsPolicyRead,
+    FinOpsPolicyUpdate,
     FinOpsSummaryRead,
+    FinOpsUsageStatusRead,
 )
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry
@@ -28,6 +32,7 @@ from services.api.db.models import (
     CaseModel,
     DeepHuntModel,
     FindingModel,
+    FinOpsPolicyModel,
     IOCModel,
     LLMUsageLedgerModel,
 )
@@ -38,6 +43,141 @@ DEFAULT_BLIND_SPOTS = [
     "Unmanaged, offline, or un-onboarded devices outside connected sources.",
     "External SaaS/cloud audit logs not wired into Federation sources.",
 ]
+
+
+class FinOpsBudgetExceededError(RuntimeError):
+    """Raised when a tenant hits 100% FinOps cap and Ollama fallback is disabled or unavailable."""
+
+
+def _to_policy_read(row: FinOpsPolicyModel | None, tenant_id: str) -> FinOpsPolicyRead:
+    if row is None:
+        return FinOpsPolicyRead(
+            tenant_id=tenant_id,
+            daily_budget_usd=5.0,
+            monthly_budget_usd=100.0,
+            daily_token_limit=200000,
+            warn_pct=70,
+            critical_pct=90,
+            ollama_fallback_enabled=True,
+            ollama_fallback_model="ollama/llama3.1:8b",
+            updated_by="default",
+            updated_at_wib=NOT_RECORDED,
+        )
+    return FinOpsPolicyRead(
+        tenant_id=row.tenant_id,
+        daily_budget_usd=float(row.daily_budget_usd),
+        monthly_budget_usd=float(row.monthly_budget_usd),
+        daily_token_limit=int(row.daily_token_limit),
+        warn_pct=int(row.warn_pct),
+        critical_pct=int(row.critical_pct),
+        ollama_fallback_enabled=bool(row.ollama_fallback_enabled),
+        ollama_fallback_model=row.ollama_fallback_model,
+        updated_by=row.updated_by,
+        updated_at_wib=format_wib(row.updated_at),
+    )
+
+
+async def get_finops_policy(session: AsyncSession, *, tenant_id: str) -> FinOpsPolicyRead:
+    row = await session.get(FinOpsPolicyModel, tenant_id)
+    return _to_policy_read(row, tenant_id)
+
+
+async def upsert_finops_policy(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    payload: FinOpsPolicyUpdate,
+    actor: str,
+) -> FinOpsPolicyRead:
+    if payload.warn_pct >= payload.critical_pct:
+        raise ValueError("warn_pct must be strictly lower than critical_pct.")
+    row = await session.get(FinOpsPolicyModel, tenant_id)
+    if row is None:
+        row = FinOpsPolicyModel(tenant_id=tenant_id)
+        session.add(row)
+    row.daily_budget_usd = float(payload.daily_budget_usd)
+    row.monthly_budget_usd = float(payload.monthly_budget_usd)
+    row.daily_token_limit = int(payload.daily_token_limit)
+    row.warn_pct = int(payload.warn_pct)
+    row.critical_pct = int(payload.critical_pct)
+    row.ollama_fallback_enabled = bool(payload.ollama_fallback_enabled)
+    row.ollama_fallback_model = payload.ollama_fallback_model.strip()
+    row.updated_by = actor
+    row.updated_at = utc_now()
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="finops.policy_updated",
+        actor=actor,
+        payload={
+            "daily_budget_usd": row.daily_budget_usd,
+            "monthly_budget_usd": row.monthly_budget_usd,
+            "daily_token_limit": row.daily_token_limit,
+            "warn_pct": row.warn_pct,
+            "critical_pct": row.critical_pct,
+            "ollama_fallback_enabled": row.ollama_fallback_enabled,
+            "ollama_fallback_model": row.ollama_fallback_model,
+        },
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _to_policy_read(row, tenant_id)
+
+
+async def evaluate_finops_budget(session: AsyncSession, *, tenant_id: str) -> FinOpsUsageStatusRead:
+    policy = await get_finops_policy(session, tenant_id=tenant_id)
+    now = utc_now()
+    day_start = datetime(now.year, now.month, now.day, tzinfo=UTC)
+    month_start = datetime(now.year, now.month, 1, tzinfo=UTC)
+
+    rows = (
+        await session.execute(select(LLMUsageLedgerModel).where(LLMUsageLedgerModel.tenant_id == tenant_id))
+    ).scalars().all()
+
+    daily_usd = 0.0
+    monthly_usd = 0.0
+    daily_tokens = 0
+    for r in rows:
+        created = r.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        if created >= month_start:
+            monthly_usd += float(r.estimated_usd)
+        if created >= day_start:
+            daily_usd += float(r.estimated_usd)
+            daily_tokens += int(r.total_tokens)
+
+    daily_usd = round(daily_usd, 6)
+    monthly_usd = round(monthly_usd, 6)
+    daily_pct = round((daily_usd / policy.daily_budget_usd) * 100.0, 1) if policy.daily_budget_usd > 0 else 100.0
+    monthly_pct = round((monthly_usd / policy.monthly_budget_usd) * 100.0, 1) if policy.monthly_budget_usd > 0 else 100.0
+    token_pct = round((daily_tokens / policy.daily_token_limit) * 100.0, 1) if policy.daily_token_limit > 0 else 100.0
+    max_pct = max(daily_pct, monthly_pct, token_pct)
+
+    if (
+        daily_usd >= policy.daily_budget_usd
+        or monthly_usd >= policy.monthly_budget_usd
+        or daily_tokens >= policy.daily_token_limit
+    ):
+        budget_status = "exceeded"
+    elif max_pct >= policy.critical_pct:
+        budget_status = "critical"
+    elif max_pct >= policy.warn_pct:
+        budget_status = "warning"
+    else:
+        budget_status = "ok"
+
+    return FinOpsUsageStatusRead(
+        policy=policy,
+        daily_spent_usd=daily_usd,
+        monthly_spent_usd=monthly_usd,
+        daily_tokens_used=daily_tokens,
+        daily_pct=daily_pct,
+        monthly_pct=monthly_pct,
+        token_pct=token_pct,
+        max_pct=max_pct,
+        status=budget_status,
+    )
 
 
 def _to_hunt_read(row: DeepHuntModel) -> DeepHuntRead:
@@ -58,6 +198,7 @@ def _to_hunt_read(row: DeepHuntModel) -> DeepHuntRead:
         what_this_checks=list(row.what_this_checks_json or []),
         what_it_cannot_see=list(row.what_it_cannot_see_json or []),
         rounds=[DeepHuntRoundRead.model_validate(r) for r in (row.rounds_json or [])],
+        routing_note=row.routing_note or "",
         created_by=row.created_by,
         created_at_wib=format_wib(row.created_at),
     )
@@ -77,6 +218,44 @@ async def run_bounded_deep_hunt(
         default_model=model,
     )
     hunt_id = f"hunt-{uuid.uuid4().hex[:12]}"
+    routing_note = ""
+    fallback_active = False
+
+    if not payload.mock_mode and not is_zero_cost_model(model):
+        budget = await evaluate_finops_budget(session, tenant_id=tenant_id)
+        if budget.status in {"warning", "critical"}:
+            routing_note = f"budget_{budget.status}:{budget.max_pct}%"
+            await append_ledger_entry(
+                session,
+                tenant_id=tenant_id,
+                event_type="finops.budget_warning",
+                actor=actor,
+                case_id=payload.case_id,
+                payload={"hunt_id": hunt_id, "status": budget.status, "max_pct": budget.max_pct},
+            )
+        elif budget.status == "exceeded":
+            if budget.policy.ollama_fallback_enabled and budget.policy.ollama_fallback_model:
+                original_model = model
+                model = budget.policy.ollama_fallback_model
+                fallback_active = True
+                routing_note = f"budget_auto_fallback_ollama:{model}"
+                await append_ledger_entry(
+                    session,
+                    tenant_id=tenant_id,
+                    event_type="finops.ollama_fallback",
+                    actor=actor,
+                    case_id=payload.case_id,
+                    payload={
+                        "hunt_id": hunt_id,
+                        "original_model": original_model,
+                        "fallback_model": model,
+                        "max_pct": budget.max_pct,
+                    },
+                )
+            else:
+                raise FinOpsBudgetExceededError(
+                    "Tenant FinOps budget cap reached and Ollama auto-fallback is disabled."
+                )
 
     what_this_checks = [
         "Normalized tenant findings (title, description, host, IP, MITRE techniques).",
@@ -132,33 +311,44 @@ async def run_bounded_deep_hunt(
             c_tok = min(max(1, remaining_tokens - p_tok), max(24, len(synthesis) // 4))
             call_usd = 0.0
         else:
-            llm_resp = await client.chat_completion(
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are a Bounded Deep Hunt SOC analyst. Cite only provided counts. "
-                            "Never fabricate missing logs; report 'Not recorded' when absent."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Hypothesis: {payload.hypothesis}\nRound {rnd} focus: {query_term}\n"
-                            f"Matches: findings={len(matched_findings)}, iocs={len(matched_iocs)}, "
-                            f"recalled_verdicts={len(recalled)}. Summarize next check concisely."
-                        ),
-                    },
-                ],
-                model=model,
-                max_tokens=min(remaining_tokens, 512),
-            )
+            try:
+                llm_resp = await client.chat_completion(
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are a Bounded Deep Hunt SOC analyst. Cite only provided counts. "
+                                "Never fabricate missing logs; report 'Not recorded' when absent."
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Hypothesis: {payload.hypothesis}\nRound {rnd} focus: {query_term}\n"
+                                f"Matches: findings={len(matched_findings)}, iocs={len(matched_iocs)}, "
+                                f"recalled_verdicts={len(recalled)}. Summarize next check concisely."
+                            ),
+                        },
+                    ],
+                    model=model,
+                    max_tokens=min(remaining_tokens, 512),
+                )
+            except Exception as exc:
+                if fallback_active:
+                    raise FinOpsBudgetExceededError(
+                        "Tenant FinOps budget cap reached and Ollama fallback is unavailable."
+                    ) from exc
+                raise
             mode = str(llm_resp.get("mode", "bifrost"))
+            if fallback_active and mode in {"error", "unavailable", "offline"}:
+                raise FinOpsBudgetExceededError(
+                    "Tenant FinOps budget cap reached and Ollama fallback is unavailable."
+                )
             synthesis = str(llm_resp["content"])
             usage = llm_resp["usage"]
             p_tok = int(usage["prompt_tokens"])
             c_tok = int(usage["completion_tokens"])
-            call_usd = float(usage["estimated_usd"])
+            call_usd = 0.0 if fallback_active or is_zero_cost_model(model) else float(usage["estimated_usd"])
 
         total_tok = p_tok + c_tok
         tokens_used += total_tok
@@ -216,6 +406,7 @@ async def run_bounded_deep_hunt(
         what_this_checks_json=what_this_checks,
         what_it_cannot_see_json=what_it_cannot_see,
         rounds_json=rounds,
+        routing_note=routing_note,
         created_by=actor,
         created_at=utc_now(),
     )
@@ -244,6 +435,7 @@ async def run_bounded_deep_hunt(
             "tokens_used": tokens_used,
             "spent_usd": spent_usd,
             "stop_reason": stop_reason,
+            "routing_note": routing_note,
         },
     )
     await session.commit()

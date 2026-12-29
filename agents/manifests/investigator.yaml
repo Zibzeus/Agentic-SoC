@@ -9,8 +9,8 @@ needs:
   - get_finding
   - get_case
   - recall_verdicts
-  - rastrosoc_search_alerts
-  - rastrosoc_get_edr_agents
+  - siem_search_alerts
+  - siem_get_agents
 system: |-
   You are the L2 Epistemic Investigator in Agentic-Soc.
 

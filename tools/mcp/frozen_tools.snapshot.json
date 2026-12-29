@@ -77,7 +77,7 @@
           "tenant_id": {"type": "string", "default": "default-soc"},
           "case_id": {"type": "string"},
           "action_type": {"type": "string"},
-          "target_connector": {"type": "string", "default": "rastrosoc"},
+          "target_connector": {"type": "string", "default": "generic_siem"},
           "parameters": {"type": "object"},
           "reason": {"type": "string"}
         },

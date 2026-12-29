@@ -422,7 +422,7 @@ async def dispatch_approved_action(
         )
 
     dry_run = os.getenv("CONTAINMENT_DRY_RUN", "true").strip().lower() in {"1", "true", "yes"}
-    base_url = os.getenv("RASTROSOC_BASE_URL", "").strip()
+    base_url = os.getenv("SIEM_BASE_URL", "").strip()
     now = utc_now()
 
     if dry_run or not base_url:
@@ -441,14 +441,14 @@ async def dispatch_approved_action(
         }
         event_type = "approval.dispatched"
     else:
-        from services.connectors.rastrosoc import RastroSocConnector
+        from services.connectors.siem_generic import GenericSiemConnector
         from services.mcp_runner.main import _assert_egress_allowed
 
         try:
             _assert_egress_allowed(base_url)
-            conn = RastroSocConnector(
+            conn = GenericSiemConnector(
                 base_url=base_url,
-                api_token=os.getenv("RASTROSOC_API_TOKEN") or None,
+                api_token=os.getenv("SIEM_API_TOKEN") or None,
             )
             result = await conn.execute_approved_action(
                 row.action_type,

@@ -14,7 +14,7 @@ phases:
   - id: investigate
     agent: investigator
     name: "Epistemic Investigation"
-    tools: [get_case, list_findings, recall_verdicts, rastrosoc_search_alerts]
+    tools: [get_case, list_findings, recall_verdicts, siem_search_alerts]
     approval_required: false
     instructions: |
       Build a complete Epistemic Brief with competing hypotheses, falsification criteria,

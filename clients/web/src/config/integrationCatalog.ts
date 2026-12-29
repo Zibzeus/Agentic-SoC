@@ -1,4 +1,4 @@
-// Integration catalog adopted from Vigil SOC (Apache-2.0) with RastroSOC (MIT) as #1 SIEM source.
+// Integration catalog adopted from Vigil SOC (Apache-2.0) — 100% SIEM-agnostic.
 // Full upstream attribution in NOTICE.md.
 
 import cloudflareLogo from '../assets/vendors/cloudflare.svg'
@@ -69,17 +69,16 @@ export const fieldsWithProxy = (meta: IntegrationMetadata): IntegrationField[] =
 export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
   // --- SIEM / Data Lake ---
   {
-    id: 'rastrosoc',
-    name: 'RastroSOC (Local SIEM)',
+    id: 'generic-siem',
+    name: 'Generic SIEM / Webhook (OCSF · ECS · Wazuh · Splunk)',
     category: 'SIEM / Data Lake',
     transport: 'vendor_slice',
-    license: 'MIT',
-    description: 'First-class connector to RastroSOC (/home/aiadmin/SIEM /rastro-api/*) for advisories, incidents, EDR agents, and 4-Eyes RTR.',
-    docs_url: 'https://github.com/Zibzeus/SIEM',
+    license: 'AGPL-3.0',
+    description: 'SIEM-agnostic REST pull & HMAC-SHA256 webhook connector auto-normalizing OCSF, Elastic ECS, Wazuh, Splunk HEC, and Generic JSON.',
     proxy_supported: true,
     fields: [
-      { name: 'base_url', label: 'RastroSOC Base URL', type: 'url', required: true, placeholder: 'https://siem.internal' },
-      { name: 'api_token', label: 'API / Session Token', type: 'password', required: true, placeholder: 'rastro_...' },
+      { name: 'base_url', label: 'SIEM Base URL', type: 'url', required: true, placeholder: 'https://siem.internal' },
+      { name: 'api_token', label: 'API / Bearer Token', type: 'password', required: false, placeholder: 'tok_...' },
       { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
     ]
   },

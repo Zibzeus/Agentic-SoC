@@ -2,16 +2,16 @@
   "$schema": "https://modelcontextprotocol.io/schemas/mcp-config.json",
   "_comment": "Agentic-Soc outbound MCP Hub catalog. Templates marked enabled=false are opt-in.",
   "mcpServers": {
-    "rastrosoc": {
+    "siem-generic": {
       "enabled": true,
       "kind": "vendor_slice",
-      "description": "First-class read-only lookup & proposal adapter for RastroSOC (/home/aiadmin/SIEM /rastro-api/*).",
-      "baseUrlEnv": "RASTROSOC_BASE_URL",
-      "tokenEnv": "RASTROSOC_API_TOKEN",
+      "description": "SIEM-agnostic read-only lookup & containment proposal adapter (REST/JSON, OCSF, ECS, Wazuh, Splunk).",
+      "baseUrlEnv": "SIEM_BASE_URL",
+      "tokenEnv": "SIEM_API_TOKEN",
       "tools": [
-        "rastrosoc_search_alerts",
-        "rastrosoc_get_advisories",
-        "rastrosoc_get_edr_agents"
+        "siem_search_alerts",
+        "siem_get_incidents",
+        "siem_get_agents"
       ]
     },
     "threat-intel-local": {

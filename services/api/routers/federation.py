@@ -1,21 +1,26 @@
-"""Federation sources, Source Health Judge, RastroSOC sync, webhooks, and autonomy controls."""
+"""Federation sources, Source Health Judge, SIEM-agnostic sync, HMAC multi-format webhooks, and autonomy controls."""
 
 from __future__ import annotations
 
+import json
 import os
+import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.crypto import decrypt_secret, encrypt_secret
 from packages.shared.nats_client import SUBJECT_FINDING_INGESTED
 from packages.shared.schemas import (
     AutonomyUpdateRequest,
-    FindingCreate,
     InstallReadinessRead,
+    Role,
     SourceConfigCreate,
     SourceHealthRead,
     SourceKind,
+    WebhookSecretRotateRead,
 )
 from services.api.core.federation import (
     create_or_update_source,
@@ -24,13 +29,40 @@ from services.api.core.federation import (
     record_source_attempt,
     to_source_health_read,
 )
-from services.api.core.governance import AutonomyViolationError, update_source_autonomy
+from services.api.core.governance import (
+    AutonomyViolationError,
+    append_ledger_entry,
+    update_source_autonomy,
+)
 from services.api.core.triage import ingest_finding
 from services.api.db.models import SourceModel
-from services.api.deps import AuthContext, get_current_actor, get_tenant_db
-from services.connectors.rastrosoc import RastroSocConnector, normalize_rastrosoc_record
+from services.api.deps import (
+    AuthContext,
+    get_current_actor,
+    get_tenant_db,
+    require_roles,
+    set_tenant_rls,
+)
+from services.connectors.siem_generic import (
+    SUPPORTED_FORMATS,
+    GenericSiemConnector,
+    normalize_siem_record,
+    verify_webhook_hmac,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["federation"])
+
+WRITER_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+    Role.TIER1_ANALYST.value,
+)
+SECRET_ROTATOR_ROLES = (
+    Role.ADMIN.value,
+    Role.CONTAINMENT_APPROVER.value,
+    Role.TIER2_ANALYST.value,
+)
 
 
 @router.get("/sources", response_model=list[SourceHealthRead])
@@ -44,7 +76,7 @@ async def api_list_sources(
 @router.post("/sources", response_model=SourceHealthRead, status_code=status.HTTP_201_CREATED)
 async def api_create_source(
     payload: SourceConfigCreate,
-    actor: AuthContext = Depends(get_current_actor),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> SourceHealthRead:
     try:
@@ -80,11 +112,41 @@ async def api_update_autonomy(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
+@router.post("/sources/{source_id}/webhook-secret", response_model=WebhookSecretRotateRead)
+async def api_rotate_webhook_secret(
+    source_id: str,
+    actor: AuthContext = Depends(require_roles(*SECRET_ROTATOR_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> WebhookSecretRotateRead:
+    source = await session.get(SourceModel, source_id)
+    if source is None or source.tenant_id != actor.tenant_id:
+        raise HTTPException(status_code=404, detail="Source not found.")
+    raw_secret = secrets.token_urlsafe(32)
+    encrypted = encrypt_secret(
+        raw_secret,
+        tenant_id=actor.tenant_id,
+        record_id=source_id,
+        field_name="webhook_secret",
+    )
+    cfg = dict(source.config_json or {})
+    cfg["webhook_secret"] = encrypted
+    source.config_json = cfg
+    await append_ledger_entry(
+        session,
+        tenant_id=actor.tenant_id,
+        event_type="source.webhook_secret_rotated",
+        actor=actor.username,
+        payload={"source_id": source_id, "algorithm": "HMAC-SHA256"},
+    )
+    await session.commit()
+    return WebhookSecretRotateRead(source_id=source_id, webhook_secret=raw_secret)
+
+
 @router.post("/sources/{source_id}/sync")
 async def api_sync_source(
     source_id: str,
     request: Request,
-    actor: AuthContext = Depends(get_current_actor),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     source = await session.get(SourceModel, source_id)
@@ -93,15 +155,31 @@ async def api_sync_source(
     if not source.enabled:
         raise HTTPException(status_code=400, detail="Source is switched off.")
 
-    if source.kind != SourceKind.RASTROSOC.value:
+    if source.kind != SourceKind.GENERIC_SIEM.value:
         await record_source_attempt(session, source=source, succeeded=True, received_data=False)
         return {"source_id": source_id, "ingested": 0, "note": f"Push-mode source ({source.kind}) checked."}
 
     cfg = source.config_json or {}
-    base_url = cfg.get("base_url") or os.getenv("RASTROSOC_BASE_URL", "")
-    token = cfg.get("api_token") or os.getenv("RASTROSOC_API_TOKEN") or None
+    base_url = cfg.get("base_url") or os.getenv("SIEM_BASE_URL", "")
+    raw_token = cfg.get("api_token") or os.getenv("SIEM_API_TOKEN") or None
+    token = (
+        decrypt_secret(raw_token, tenant_id=actor.tenant_id, record_id=source_id, field_name="api_token")
+        if raw_token
+        else None
+    )
     verify_tls = bool(cfg.get("verify_tls", True))
-    connector = RastroSocConnector(base_url=base_url, api_token=token, verify_tls=verify_tls)
+    pull_paths_cfg = cfg.get("pull_paths")
+    pull_paths = (
+        tuple(p for p in pull_paths_cfg if isinstance(p, str) and p.strip())
+        if isinstance(pull_paths_cfg, list) and pull_paths_cfg
+        else ("/api/v1/alerts", "/api/v1/incidents")
+    )
+    connector = GenericSiemConnector(
+        base_url=base_url,
+        api_token=token,
+        verify_tls=verify_tls,
+        pull_paths=pull_paths,
+    )
     try:
         items = await connector.pull_findings(source_id=source_id, tenant_id=actor.tenant_id)
         ingested_ids: list[str] = []
@@ -120,7 +198,7 @@ async def api_sync_source(
         return {"source_id": source_id, "ingested": len(ingested_ids), "finding_ids": ingested_ids}
     except Exception as exc:
         await record_source_attempt(session, source=source, succeeded=False, error_message=str(exc))
-        raise HTTPException(status_code=502, detail=f"RastroSOC sync failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"SIEM sync failed: {exc}") from exc
 
 
 @router.get("/integration-health", response_model=list[SourceHealthRead])
@@ -145,12 +223,157 @@ async def api_install_readiness(
     )
 
 
+async def _ingest_normalized_webhook(
+    *,
+    session: AsyncSession,
+    request: Request,
+    source: SourceModel,
+    body: dict[str, Any],
+    tenant_id: str,
+    actor_name: str,
+    payload_format: str,
+) -> dict[str, Any]:
+    try:
+        finding_in, detected_format = normalize_siem_record(
+            body,
+            source_id=source.id,
+            tenant_id=tenant_id,
+            payload_format=payload_format,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    created = await ingest_finding(session, payload=finding_in, actor=actor_name)
+    await record_source_attempt(session, source=source, succeeded=True, received_data=True)
+    await request.app.state.nats.publish(
+        SUBJECT_FINDING_INGESTED,
+        {
+            "tenant_id": tenant_id,
+            "finding_id": created.id,
+            "source_id": source.id,
+            "autonomy_tier": source.autonomy_tier,
+            "detected_format": detected_format,
+        },
+    )
+    await request.app.state.nats.publish_ui_event(tenant_id, "finding.ingested", created.id)
+    return {"finding": created.model_dump(mode="json"), "detected_format": detected_format}
+
+
+@router.post("/ingest/webhook/{source_id}", status_code=status.HTTP_201_CREATED)
+async def api_ingest_webhook(
+    source_id: str,
+    request: Request,
+    payload_format: str = Query(default="auto", alias="format"),
+) -> dict[str, Any]:
+    """Dual-mode SIEM-agnostic webhook ingest: HMAC-SHA256 for external SIEMs or JWT analyst/admin for Test Ingest."""
+    fmt = payload_format.lower().strip()
+    if fmt not in SUPPORTED_FORMATS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported format '{payload_format}'. Use one of {sorted(SUPPORTED_FORMATS)}.",
+        )
+
+    auth_hdr = request.headers.get("authorization")
+    internal_hdr = request.headers.get("x-agent-internal-token")
+    sig_hdr = request.headers.get("x-webhook-signature")
+    ts_hdr = request.headers.get("x-webhook-timestamp")
+    raw_body = await request.body()
+
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Webhook payload must be a JSON object.")
+
+    if auth_hdr or internal_hdr:
+        actor = await get_current_actor(
+            authorization=auth_hdr,
+            x_internal_token=internal_hdr,
+            x_tenant_id=request.headers.get("x-tenant-id"),
+        )
+        if actor.role not in WRITER_ROLES:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Role '{actor.role}' cannot ingest webhook findings.",
+            )
+        async with request.app.state.db.session_maker() as session:
+            await set_tenant_rls(session, actor.tenant_id)
+            try:
+                source = await session.get(SourceModel, source_id)
+                if source is None or source.tenant_id != actor.tenant_id:
+                    raise HTTPException(status_code=404, detail="Webhook source not found.")
+                if not source.enabled:
+                    raise HTTPException(status_code=400, detail="Source is switched off.")
+                return await _ingest_normalized_webhook(
+                    session=session,
+                    request=request,
+                    source=source,
+                    body=body,
+                    tenant_id=actor.tenant_id,
+                    actor_name=f"webhook:{source_id}:{actor.username}",
+                    payload_format=fmt,
+                )
+            finally:
+                bind = session.get_bind()
+                if bind is not None and bind.dialect.name == "postgresql":
+                    await session.execute(text("RESET app.tenant_id"))
+
+    if sig_hdr:
+        tenant_id = (request.headers.get("x-tenant-id") or os.getenv("DEFAULT_TENANT_ID", "default-soc")).strip()
+        if not tenant_id:
+            tenant_id = "default-soc"
+        async with request.app.state.db.session_maker() as session:
+            await set_tenant_rls(session, tenant_id)
+            try:
+                source = await session.get(SourceModel, source_id)
+                if source is None or source.tenant_id != tenant_id:
+                    raise HTTPException(status_code=404, detail="Webhook source not found.")
+                if not source.enabled:
+                    raise HTTPException(status_code=400, detail="Source is switched off.")
+                stored_secret = (source.config_json or {}).get("webhook_secret") or ""
+                if not stored_secret:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Webhook HMAC secret is not configured for this source.",
+                    )
+                try:
+                    plain_secret = decrypt_secret(
+                        stored_secret,
+                        tenant_id=tenant_id,
+                        record_id=source_id,
+                        field_name="webhook_secret",
+                    )
+                    verify_webhook_hmac(raw_body, plain_secret, sig_hdr, ts_hdr)
+                except ValueError as exc:
+                    raise HTTPException(status_code=401, detail=str(exc)) from exc
+                return await _ingest_normalized_webhook(
+                    session=session,
+                    request=request,
+                    source=source,
+                    body=body,
+                    tenant_id=tenant_id,
+                    actor_name=f"webhook-hmac:{source_id}",
+                    payload_format=fmt,
+                )
+            finally:
+                bind = session.get_bind()
+                if bind is not None and bind.dialect.name == "postgresql":
+                    await session.execute(text("RESET app.tenant_id"))
+
+    raise HTTPException(
+        status_code=401,
+        detail="Authentication required. Provide X-Webhook-Signature (+ X-Webhook-Timestamp) or Bearer token.",
+    )
+
+
 @router.post("/webhooks/{source_id}", status_code=status.HTTP_201_CREATED)
 async def api_receive_webhook(
     source_id: str,
     body: dict[str, Any],
     request: Request,
-    actor: AuthContext = Depends(get_current_actor),
+    payload_format: str = Query(default="auto", alias="format"),
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     source = await session.get(SourceModel, source_id)
@@ -158,35 +381,12 @@ async def api_receive_webhook(
         raise HTTPException(status_code=404, detail="Webhook source not found.")
     if not source.enabled:
         raise HTTPException(status_code=400, detail="Source is switched off.")
-
-    if source.kind == SourceKind.RASTROSOC.value:
-        finding_in = normalize_rastrosoc_record(body, source_id=source_id, tenant_id=actor.tenant_id)
-    else:
-        finding_in = FindingCreate(
-            tenant_id=actor.tenant_id,
-            source_id=source_id,
-            external_id=str(body["external_id"]) if body.get("external_id") else None,
-            title=str(body.get("title") or body.get("alert") or "Webhook Alert"),
-            description=str(body.get("description") or ""),
-            severity=body.get("severity", "medium"),
-            entity_host=str(body.get("entity_host") or body.get("host") or ""),
-            entity_ip=str(body.get("entity_ip") or body.get("ip") or ""),
-            entity_user=str(body.get("entity_user") or body.get("user") or ""),
-            mitre_techniques=list(body.get("mitre_techniques") or []),
-            iocs=list(body.get("iocs") or []),
-            raw_payload=body,
-        )
-
-    created = await ingest_finding(session, payload=finding_in, actor=f"webhook:{source_id}")
-    await record_source_attempt(session, source=source, succeeded=True, received_data=True)
-    await request.app.state.nats.publish(
-        SUBJECT_FINDING_INGESTED,
-        {
-            "tenant_id": actor.tenant_id,
-            "finding_id": created.id,
-            "source_id": source_id,
-            "autonomy_tier": source.autonomy_tier,
-        },
+    return await _ingest_normalized_webhook(
+        session=session,
+        request=request,
+        source=source,
+        body=body,
+        tenant_id=actor.tenant_id,
+        actor_name=f"webhook:{source_id}",
+        payload_format=payload_format,
     )
-    await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", created.id)
-    return {"finding": created.model_dump(mode="json")}

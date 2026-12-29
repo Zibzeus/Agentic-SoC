@@ -105,7 +105,7 @@ async def test_four_eyes_approval_gate() -> None:
             tenant_id="default-soc",
             req=ApprovalRequestCreate(
                 action_type="isolate_host",
-                target_connector="rastrosoc",
+                target_connector="generic_siem",
                 parameters={"agent_id": "win-host-01"},
                 reason="Confirmed C2 beacon",
             ),

@@ -296,7 +296,7 @@ async def test_containment_dispatch_idempotent_and_ssrf_failure(monkeypatch: pyt
 
             # Live mode with blocked SSRF URL transitions cleanly to failed
             monkeypatch.setenv("CONTAINMENT_DRY_RUN", "false")
-            monkeypatch.setenv("RASTROSOC_BASE_URL", "http://169.254.169.254/latest/meta-data/")
+            monkeypatch.setenv("SIEM_BASE_URL", "http://169.254.169.254/latest/meta-data/")
             monkeypatch.setenv("MCP_ALLOWED_HOSTS", "127.0.0.1")
             r_req2 = await client.post(
                 "/api/v1/approvals",

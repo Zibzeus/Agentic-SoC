@@ -2,7 +2,7 @@
 name: alert-triage
 version: 1
 description: "Rapid L1 triage, verdict memory recall, and kill-chain classification for newly ingested findings."
-use_case: "Triggered when a finding arrives from RastroSOC, Wazuh, Elastic, or webhook sources with autonomy >= enrich_triage."
+use_case: "Triggered when a finding arrives from any connected SIEM (OCSF, ECS, Wazuh, Splunk) or webhook source with autonomy >= enrich_triage."
 run_kind: compose
 trigger_examples:
   - "Triage finding f-20261228-abc123"

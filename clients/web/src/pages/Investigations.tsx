@@ -188,7 +188,7 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
         method: 'POST',
         body: JSON.stringify({
           action_type: containAction,
-          target_connector: 'rastrosoc',
+          target_connector: 'generic_siem',
           parameters: { target: containTarget || selected.title },
           reason: containReason
         })

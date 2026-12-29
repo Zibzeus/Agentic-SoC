@@ -13,6 +13,7 @@ import CustomMcpBuilder from '../components/CustomMcpBuilder'
 import { Icon } from '../components/Icons'
 import IntegrationWizard from '../components/IntegrationWizard'
 import McpSurfaceTab from '../components/McpSurfaceTab'
+import WebhookIngestTester from '../components/WebhookIngestTester'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 import {
   CATALOG_CATEGORIES,
@@ -21,7 +22,7 @@ import {
   IntegrationMetadata
 } from '../config/integrationCatalog'
 
-type IntTab = 'connected' | 'add' | 'custom' | 'surface'
+type IntTab = 'connected' | 'add' | 'webhook' | 'custom' | 'surface'
 
 export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [tab, setTab] = useState<IntTab>('connected')
@@ -200,6 +201,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
   const tabs: Array<[IntTab, string, number | null]> = [
     ['connected', 'Connected', stats.connected],
     ['add', 'Add integration', INTEGRATION_CATALOG.length],
+    ['webhook', 'Webhook Ingest', null],
     ['custom', 'Custom MCP', null],
     ['surface', 'Agentic-Soc MCP Server', null]
   ]
@@ -286,7 +288,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
         ) : items.length === 0 ? (
           <EmptyState
             title="No integrations connected yet"
-            description="Connect RastroSOC, Splunk, Defender, Elastic, or import an mcpServers JSON file."
+            description="Connect any Generic SIEM / Webhook (OCSF, ECS, Wazuh, Splunk), Elastic, Defender, or import an mcpServers JSON file."
             actionLabel={`Browse ${INTEGRATION_CATALOG.length} Integrations`}
             onAction={() => setTab('add')}
           />
@@ -472,6 +474,8 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
           )}
         </div>
       )}
+
+      {tab === 'webhook' && <WebhookIngestTester onNotify={notify} />}
 
       {tab === 'custom' && (
         <CustomMcpBuilder

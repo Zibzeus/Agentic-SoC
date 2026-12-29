@@ -24,10 +24,10 @@ async def test_integration_secret_redaction_and_ssrf_probe() -> None:
         saved = await save_integration(
             session,
             tenant_id="tenant-a",
-            integration_id="rastrosoc",
+            integration_id="generic-siem",
             payload=IntegrationSaveRequest(
-                base_id="rastrosoc",
-                name="RastroSOC HQ",
+                base_id="generic-siem",
+                name="Generic SIEM HQ",
                 category="SIEM / Data Lake",
                 transport="vendor_slice",
                 enabled=True,
@@ -42,10 +42,10 @@ async def test_integration_secret_redaction_and_ssrf_probe() -> None:
         updated = await save_integration(
             session,
             tenant_id="tenant-a",
-            integration_id="rastrosoc",
+            integration_id="generic-siem",
             payload=IntegrationSaveRequest(
-                base_id="rastrosoc",
-                name="RastroSOC HQ Renamed",
+                base_id="generic-siem",
+                name="Generic SIEM HQ Renamed",
                 category="SIEM / Data Lake",
                 transport="vendor_slice",
                 enabled=True,
@@ -56,7 +56,7 @@ async def test_integration_secret_redaction_and_ssrf_probe() -> None:
         assert updated.secrets_set == {"api_token": True}
 
         # SSRF probe must block AWS metadata IP
-        probe = await probe_integration(session, tenant_id="tenant-a", integration_id="rastrosoc")
+        probe = await probe_integration(session, tenant_id="tenant-a", integration_id="generic-siem")
         assert probe.success is False
         assert "anti-SSRF" in probe.message
 

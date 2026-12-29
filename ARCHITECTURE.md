@@ -1,135 +1,91 @@
-# Agentic-Soc Architecture Blueprint
+# Agentic-Soc Architecture
 
-**Agentic-Soc** is a standalone, SIEM-agnostic, open-source (**AGPL-3.0**) Agentic SOC Control Plane and Reasoning Engine. It separates **reasoning, orchestration, governance, and MCP tooling** from underlying telemetry/EDR planes such as **RastroSOC (`/home/aiadmin/SIEM`)**, Wazuh, Elastic, or Splunk.
+**Agentic-Soc** is a standalone, **100% SIEM-agnostic**, open-source (**AGPL-3.0**) Agentic SOC Control Plane and Reasoning Engine. It separates **reasoning, orchestration, governance, FinOps routing, post-quantum provenance, and MCP tooling** from underlying SIEM, EDR, NDR, and cloud telemetry platforms.
 
----
-
-## 1. System Topology
+## System Topology
 
 ```mermaid
 flowchart TB
-  subgraph Sources["Telemetry & Action Planes (External)"]
-    RS["RastroSOC SIEM/EDR<br/>(/rastro-api/*)"]
-    WH["Generic Webhooks<br/>(Elastic / Splunk / Wazuh)"]
-    TI["Threat Intel / CISA KEV<br/>& IOC Watchlist"]
-  end
+    subgraph External["External Telemetry & Response Planes"]
+        SIEM["Generic SIEM / REST Pull<br/>(OCSF · ECS · Wazuh · Splunk · JSON)"]
+        WH["HMAC-SHA256 Webhooks<br/>(±300s Replay Protection)"]
+        TI["Threat Intel / CISA KEV"]
+    end
 
-  subgraph Bus["Durable Event Bus"]
-    NATS[("NATS JetStream<br/>SOC_FINDINGS · SOC_WORKFLOWS<br/>SOC_TI_RESWEEP · SOC_DLQ")]
-  end
+    subgraph Control["Agentic-Soc Control Plane (Python 3.12 · FastAPI)"]
+        FED["Federation, Multi-Format Ingest<br/>& Source Health Judge"]
+        TRI["Device Triage & 7-Stage<br/>Kill Chain Engine"]
+        INV["Epistemic Cases, Deep Hunt<br/>& 3-Layer Forensic Exports"]
+        GOV["4-Eyes Containment Gate<br/>& SHA-256 Hash-Chained Ledger"]
+        MEM["Verdict Memory (pgvector)<br/>& Retrospective TI Re-Sweep"]
+        FIN["FinOps Tenant Budget Policy<br/>& Ollama Auto-Fallback"]
+        SEC["Security & Identity<br/>RBAC · TOTP 2FA · PQC CBOM"]
+        MCP_IN["Frozen Inbound /mcp<br/>(JSON-RPC 2.0)"]
+    end
 
-  subgraph Core["Agentic-Soc Control Plane & Runtime"]
-    API["FastAPI Control Plane (:7101)<br/>/api/v1/* · Frozen /mcp · RBAC · 4-Eyes"]
-    AG["Python Agent Runtime<br/>L1-L3 · WORKFLOW.md · YAML Manifests"]
-    MCPR["Supervised MCP Runner (:7102)<br/>mcp-config.json · Egress Allowlist"]
-    BIF["Bifrost LLM Gateway (:7108)<br/>Ollama Air-Gap · Cloud Providers"]
-  end
+    subgraph Runtime["Agent & MCP Execution Layer"]
+        RT["agent-runtime<br/>(Python 3.12 Worker)"]
+        RUNNER["mcp-runner<br/>(HTTP + Sandboxed Stdio · SSRF Guard)"]
+        BIFROST["Bifrost LLM Gateway<br/>(Ollama / Cloud Providers)"]
+    end
 
-  subgraph Data["Multi-Tenant Storage (tenant_id)"]
-    PG[("PostgreSQL 16 + pgvector<br/>Findings · Cases · Approvals<br/>Hash-Chained Ledger · Verdict Memory")]
-  end
+    subgraph Data["Persistence & Event Bus"]
+        PG["PostgreSQL + pgvector<br/>17/17 FORCE RLS Tables"]
+        NATS["NATS JetStream<br/>(SSE Fan-out)"]
+        PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
+    end
 
-  subgraph UI["Operator Surfaces"]
-    WEB["React + Vite Console (:7100)<br/>WIB Default · Zero-Fabrication"]
-    EXT["External MCP Clients<br/>(Claude / Cursor / IDE)"]
-  end
+    subgraph UI["Operator Console (clients/web)"]
+        WEB["React 18 + Vite + Tailwind<br/>Apple HIG · Dark & Light Mode"]
+    end
 
-  RS -->|"Federation Sync"| API
-  WH -->|"POST /webhooks/{source_id}"| API
-  TI -->|"IOC / KEV Ingest"| API
-  API -->|"Publish Events"| NATS
-  API <--> PG
-  NATS -->|"Pull Consumers"| AG
-  AG -->|"Tool Calls"| MCPR
-  MCPR -->|"Read-Only Lookups"| RS
-  AG -->|"Chat / Embeddings"| BIF
-  AG -->|"Proposals & Ledger Writes"| API
-  WEB <-->|"REST /api/v1"| API
-  EXT <-->|"JSON-RPC /mcp"| API
+    SIEM --> FED
+    WH --> FED
+    TI --> MEM
+    FED --> TRI --> INV
+    INV --> GOV
+    INV --> FIN --> BIFROST
+    FED --> NATS --> RT --> BIFROST
+    RT --> RUNNER
+    RUNNER --> SIEM
+    Control <--> PG
+    Control <--> PQC
+    NATS -->|SSE Bearer Stream| WEB
+    Control <--> WEB
+    MCP_IN <--> Control
 ```
 
----
+## Core Design Principles
 
-## 2. OSS Cherry-Pick Matrix
+1. **100% SIEM-Agnostic:** No hardcoded vendor endpoints. `services/connectors/siem_generic.py` auto-detects and normalizes **OCSF**, **Elastic ECS**, **Wazuh**, **Splunk HEC**, and **Generic JSON**, plus configurable REST pull paths and containment dispatch endpoints.
+2. **Defense-in-Depth & Multi-Tenancy:** Every tenant-scoped PostgreSQL table (`17/17`) enforces `FORCE ROW LEVEL SECURITY` via `app.tenant_id` bound from JWT claims or HMAC webhook tenant context.
+3. **Human-First Epistemic Rigor:** Zero-fabrication policy (`Not recorded` for unmeasured metrics or omitted confidence), competing hypotheses with falsification criteria, and explicit *What It Cannot See* blind spots.
+4. **4-Eyes Separation of Duties:** Destructive containment (`isolate_host`, `block_ip`, `disable_user`, `rtr_exec`) requires two distinct approvers; proposers can never self-approve regardless of role.
+5. **Post-Quantum Ready:** OpenSSL 3.5+ native **ML-KEM-768 (FIPS 203)** hybrid secret envelopes (`enc:v2-pq`), **ML-DSA-65 (FIPS 204)** forensic bundle signatures, `SHA-256` + `SHA3-512` canonical digests, `HS512` JWTs, and optional `X25519MLKEM768` TLS 1.3 Nginx termination.
+6. **Bounded Autonomy & FinOps:** Agents can demote autonomy tiers on anomaly, never promote. Deep Hunts enforce `max_rounds`, `max_tokens`, and `$` caps plus tenant daily/monthly quotas with automatic fallback to local Ollama (`$0`) or fail-closed HTTP `429`.
 
-| Capability | Primary Inspiration | License | Phase | Status |
-|---|---|---|---|---|
-| Federation & Source Health Judge + Install Readiness | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| First-Class RastroSOC Connector (`/rastro-api/*`) | RastroSOC | MIT | Phase 1 | Implemented |
-| Alert Fusion & 7-Stage Kill Chain Device Triage | RastroSOC + AiSOC | MIT / AGPL-3.0 | Phase 1 | Implemented |
-| Declarative `WORKFLOW.md` & YAML Agent Manifests | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| Prompt-Injection Boundaries (`<agentic_soc:tool_result>`) | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| Outbound Supervised MCP Hub + Inbound Frozen `/mcp` | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| Epistemic Investigation Brief (`Hypotheses`, `Falsification`, `Would Settle It`) | RastroSOC | MIT | Phase 1 | Implemented |
-| Hybrid Tiered Autonomy + Demotion Invariant | Vigil SOC + Wazuh-Autopilot | Apache-2.0 / MIT | Phase 1 | Implemented |
-| HITL + 4-Eyes Approval Gate & SHA-256 Hash-Chained Ledger | RastroSOC + AiSOC | MIT / AGPL-3.0 | Phase 1 | Implemented |
-| System of Learning (`pgvector` Verdict Recall) | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| Retrospective TI / CISA KEV History Re-Sweep | AiSOC | AGPL-3.0 | Phase 1 | Implemented |
-| Bifrost Multi-LLM & Air-Gapped Ollama Gateway | Vigil SOC | Apache-2.0 | Phase 1 | Implemented |
-| Bounded Deep Hunt & FinOps `$` Budget Guard | RastroSOC | MIT | Phase 2 | Hooked |
-| Zoomable Context & Attack Graph + Shortest Hop Path | RastroSOC + AiSOC | MIT / AGPL-3.0 | Phase 2 | Roadmap |
-| Dual-SHA-256 Provenance Reports, `.pptx` Decks & UU PDP/OJK Compliance | RastroSOC | MIT | Phase 2 | Roadmap |
-| Agent Evals Harness & Mock SIEM Fleet Mode | Wazuh-Autopilot | MIT | Phase 2 | Roadmap |
-| Sandboxed Script Runner (`nsjail`) & Visual Workflow Builder | Tracecat | AGPL-3.0 | Phase 2 | Roadmap |
+## Capability Matrix
 
----
+| Capability | Source Pattern | Status |
+|---|---|---|
+| SIEM-Agnostic Multi-Format Ingest (OCSF/ECS/Wazuh/Splunk/JSON) | Agentic-Soc | Shipped |
+| Dual-Mode HMAC-SHA256 Webhook Auth (±300s replay guard) | Agentic-Soc | Shipped |
+| Alert Fusion & 7-Stage Kill Chain Device Triage | AiSOC (AGPL-3.0) | Shipped |
+| Epistemic Investigation Brief & Interactive Case Actions | Agentic-Soc | Shipped |
+| 4-Eyes Approval Gate & Idempotent Containment Dispatch | Agentic-Soc / AiSOC | Shipped |
+| SHA-256 Hash-Chained Ledger & 3-Layer ML-DSA-65 Bundle Export | Agentic-Soc | Shipped |
+| Live Telemetry SSE over NATS JetStream | Agentic-Soc | Shipped |
+| Sandboxed Outbound MCP Hub + Frozen Inbound `/mcp` | Vigil SOC (Apache-2.0) | Shipped |
+| Bounded Deep Hunt + FinOps Budget Policy & Ollama Fallback | Agentic-Soc / Wazuh-Autopilot | Shipped |
+| RBAC, User Lifecycle, Encrypted TOTP 2FA & PQC CBOM | Agentic-Soc | Shipped |
+| Verdict Memory (`pgvector`) & Retrospective TI/KEV Re-Sweep | Vigil SOC / AiSOC | Shipped |
 
-## 3. Multi-Tenant PostgreSQL + `pgvector` Schema
+## Database Tables (All 17 Tenant Tables RLS-Enforced)
 
-Every operational table carries `tenant_id` (default `'default-soc'`) for MSSP readiness without migration overhead. All timestamps are stored as UTC timezone-aware datetimes and rendered in **WIB (`Asia/Jakarta`, UTC+7)** by default. Unavailable metrics strictly report **`Not recorded`**.
+- `users`, `sources`, `cases`, `findings`, `device_triage_states`, `workflow_runs`, `approvals`, `decision_ledger`, `verdict_memory`, `iocs`, `ti_resweep_matches`, `deep_hunts`, `llm_usage_ledger`, `eval_runs`, `integrations`, `ai_provider_configs`, `finops_policies`.
 
-Key tables in [0001_init.sql](infra/database/migrations/0001_init.sql):
-- `users`: bcrypt password hashes, RBAC role (`admin`, `containment_approver`, `tier2_analyst`, `tier1_analyst`, `readonly`), optional TOTP 2FA secret.
-- `sources`: Federation connectors (`rastrosoc`, `webhook`, `wazuh`, `elastic`, `mcp`), autonomy tier, health judge counters (`consecutive_failures`, `dropped_total`, `last_attempt_at`, `last_data_at`, `health_state`).
-- `findings`: Normalized alerts with `entity_host`, `entity_ip`, `entity_user`, `kill_chain_stage`, `mitre_techniques_json`, `iocs_json`, `risk_score`, `triage_bucket`, `raw_payload_json`.
-- `device_triage_states`: Analyst decisions per `entity_key` (`recommended`, `needs_look`, `watching`, `not_a_concern`, `investigating`, `snooze_until`).
-- `cases`: Investigation containers holding `epistemic_brief_json` (`verdict`, `confidence_pct`, `hypotheses`, `claims`, `would_settle_it`, `measured_telemetry`, `next_steps`).
-- `workflow_runs`: Execution log of `WORKFLOW.md` runs with `autonomy_tier` and `demoted_reason`.
-- `approvals`: HITL & 4-Eyes response proposals (`destructive`, `required_approvals` = 1 or 2, `approvers_json` distinct actor check, `status`, `execution_result_json`).
-- `decision_ledger`: Append-only, monotonically sequenced **SHA-256 hash chain** (`prev_hash` -> `entry_hash`). Any mutation breaks verification.
-- `verdict_memory`: System of Learning storing historical verdicts with 64-dim `pgvector` embeddings (`vector(64)`).
-- `iocs` & `ti_resweep_matches`: Watchlist / CISA KEV entries and retrospective matches against historical `findings`.
+## Runtime Stack Constraints
 
----
-
-## 4. NATS JetStream Contract
-
-| Stream | Subjects | Retention / Consumer | Purpose |
-|---|---|---|---|
-| `SOC_FINDINGS` | `soc.findings.ingested` | WorkQueue / `agent_runtime_findings` | Triggers L1 auto-triage when source `autonomy_tier >= enrich_triage` |
-| `SOC_WORKFLOWS` | `soc.workflows.run` | WorkQueue / `agent_runtime_workflows` | Dispatches explicit `WORKFLOW.md` executions |
-| `SOC_TI_RESWEEP` | `soc.ti.resweep` | WorkQueue / `agent_runtime_resweep` | Triggers asynchronous retrospective IOC/KEV sweeps |
-| `SOC_DLQ` | `soc.dlq.*` | Limits (7d) | Dead-letter quarantine for poison payloads after max retries |
-
----
-
-## 5. Hybrid Tiered Autonomy & 4-Eyes Governance
-
-### Autonomy Tiers (Ordered Lowest to Highest)
-1. `observe`: Ingest and fuse alerts only. No automated LLM calls.
-2. `enrich_triage`: Auto-triage L1 findings, recall historical verdicts, attach epistemic context.
-3. `propose_response`: Everything above plus automatic proposal of containment actions into the HITL queue.
-4. `four_eyes_destructive`: High-privilege operational tier; destructive actions (`isolate_host`, `block_ip`, `disable_user`, `rtr_exec`) **always** require 2 distinct approvers with role `admin` or `containment_approver`.
-
-### Non-Negotiable Safety Invariants
-1. **Autonomy Demotion Invariant:** Automated systems/agents (`actor_type = "agent"` or `"system"`) may **only demote** a source's autonomy tier (e.g. on repeated LLM failures, low confidence, or budget exhaustion). Attempts to promote autonomy programmatically are rejected with `HTTP 403`. Only a human `admin` may promote autonomy.
-2. **No Autonomous Destructive Execution:** Agents can only create `approvals` records. They never invoke destructive connector actions directly.
-3. **4-Eyes Distinctness:** Self-approval or duplicate approval by the same user is rejected. Destructive actions stay `pending` until `len(distinct_approvers) >= 2`.
-4. **Tamper-Evident Ledger:** Every ingest, triage decision, agent step, autonomy change, approval decision, and TI resweep match appends a SHA-256 hash-chained entry computed over canonical JSON including `prev_hash`.
-
----
-
-## 6. API & Frozen `/mcp` Contract
-
-### REST Control Plane (`/api/v1/*`)
-- **Auth:** `/auth/bootstrap`, `/auth/login`, `/auth/me`, `/auth/totp/setup`, `/auth/totp/verify`
-- **Federation & Health:** `/sources`, `/sources/{id}/sync`, `/sources/{id}/autonomy`, `/integration-health`, `/install-readiness`, `/webhooks/{source_id}`
-- **Triage:** `/findings`, `/triage/devices`, `/triage/queue`, `/triage/actions`
-- **Cases & Epistemic Brief:** `/cases`, `/cases/{id}`, `/cases/{id}/brief`, `/cases/{id}/replay`
-- **Approvals & Ledger:** `/approvals`, `/approvals/{id}/decide`, `/ledger`, `/ledger/verify`
-- **Workflows & Agents:** `/workflows`, `/workflows/{name}/run`, `/runs`, `/agents`
-- **Memory & TI Re-Sweep:** `/memory/verdicts`, `/memory/recall`, `/threat-intel/iocs`, `/threat-intel/resweep`
-
-### Inbound Frozen MCP Server (`POST /mcp`)
-JSON-RPC 2.0 endpoint exposing stable tools pinned in [frozen_tools.snapshot.json](tools/mcp/frozen_tools.snapshot.json):
-`list_findings`, `get_finding`, `list_cases`, `get_case`, `create_case`, `list_approvals`, `propose_response_action`, `recall_verdicts`, `verify_ledger`.
+- **Backend, API, Worker, MCP Runner, Agent Runtime:** 100% Python 3.12 (FastAPI, Pydantic v2, SQLAlchemy 2.0 async, OpenSSL 3.5+).
+- **Frontend Console:** React 18 + Vite + Tailwind CSS + TypeScript (`clients/web`).
+- **Timestamps:** Stored in UTC ISO-8601; presented to analysts in WIB (`Asia/Jakarta`, `UTC+7`) where appropriate.

@@ -1,4 +1,4 @@
-"""End-to-end FastAPI Control Plane, RastroSOC normalizer, Auth/RBAC, and frozen /mcp tests."""
+"""End-to-end FastAPI Control Plane, SIEM-agnostic normalizer, Auth/RBAC, and frozen /mcp tests."""
 
 import json
 from pathlib import Path
@@ -8,13 +8,13 @@ from httpx import ASGITransport, AsyncClient
 
 from services.api.core.auth import get_bootstrap_code
 from services.api.main import create_app
-from services.connectors.rastrosoc import normalize_rastrosoc_record
+from services.connectors.siem_generic import normalize_siem_record
 
 SNAPSHOT_PATH = Path(__file__).resolve().parents[1] / "tools" / "mcp" / "frozen_tools.snapshot.json"
 
 
-def test_rastrosoc_normalizer() -> None:
-    finding = normalize_rastrosoc_record(
+def test_generic_siem_normalizer() -> None:
+    finding, fmt = normalize_siem_record(
         {
             "id": "INC-42",
             "title": "ExtraHop DNS C2 Beacon",
@@ -23,8 +23,9 @@ def test_rastrosoc_normalizer() -> None:
             "src_ip": "10.100.31.111",
             "mitre": "T1071,T1041",
         },
-        source_id="src-rastro",
+        source_id="src-siem",
     )
+    assert fmt == "generic"
     assert finding.external_id == "INC-42"
     assert finding.severity.value == "critical"
     assert finding.entity_host == "dc-01"
@@ -55,16 +56,16 @@ async def test_api_end_to_end_and_frozen_mcp(monkeypatch: pytest.MonkeyPatch) ->
             assert r_boot.status_code == 201
             admin_headers = {"Authorization": f"Bearer {r_boot.json()['access_token']}"}
 
-            # Create RastroSOC source & ingest via webhook
+            # Create Generic SIEM source & ingest via webhook
             r_src = await client.post(
                 "/api/v1/sources",
-                json={"id": "src-rastro", "name": "RastroSOC HQ", "kind": "rastrosoc"},
+                json={"id": "src-siem", "name": "Generic SIEM HQ", "kind": "generic_siem"},
                 headers=admin_headers,
             )
             assert r_src.status_code == 201
 
             r_wh = await client.post(
-                "/api/v1/webhooks/src-rastro",
+                "/api/v1/webhooks/src-siem",
                 json={
                     "id": "ADV-100",
                     "title": "Suspicious PowerShell download",
