@@ -8,10 +8,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.shared.definitions import load_all_workflows
+from packages.shared.definitions import load_all_workflows, wrap_untrusted_tool_result
 from packages.shared.schemas import ApprovalRequestCreate, ApprovalStatus
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry, create_approval_request
+from services.api.core.llm_runtime import invoke_tenant_llm, should_use_live_llm
 from services.api.core.memory import recall_verdicts
 from services.api.db.models import ApprovalModel, CaseModel, FindingModel, WorkflowRunModel
 
@@ -222,13 +223,41 @@ async def execute_workflow_run(
             await session.refresh(row)
             return serialize_workflow_run(row)
 
-        summary = (
-            f"Agent '{phase.agent}' analyzed target '{ctx['title']}': "
-            f"{ctx['finding_count']} finding(s), {len(ctx['hosts'])} host(s), "
-            f"{len(ctx['mitres'])} MITRE technique(s), {len(ctx['iocs'])} IOC(s), "
-            f"{ctx['recalled_count']} historical verdict(s) recalled. "
-            f"Uncollected telemetry: {NOT_RECORDED}."
-        )
+        trace_meta: dict[str, Any] = {}
+        if should_use_live_llm():
+            wrapped_ctx = wrap_untrusted_tool_result("soc-database", "workflow_context", str(ctx))
+            tier = "L1" if phase.agent == "triage" else "L2"
+            llm_res = await invoke_tenant_llm(
+                session,
+                tenant_id=tenant_id,
+                tier=tier,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            f"You are SOC workflow agent '{phase.agent}' executing phase '{phase.name}'. "
+                            "Be concise (2-4 sentences), cite only provided facts, report absent telemetry as 'Not recorded'."
+                        ),
+                    },
+                    {"role": "user", "content": f"Workflow: {wf.name}\nTarget context:\n{wrapped_ctx}"},
+                ],
+                max_tokens=220,
+                actor=actor,
+            )
+            summary = llm_res["content"]
+            trace_meta = {
+                "model": llm_res["model"],
+                "tokens_used": llm_res["usage"]["total_tokens"],
+                "latency_ms": llm_res["latency_ms"],
+            }
+        else:
+            summary = (
+                f"Agent '{phase.agent}' analyzed target '{ctx['title']}': "
+                f"{ctx['finding_count']} finding(s), {len(ctx['hosts'])} host(s), "
+                f"{len(ctx['mitres'])} MITRE technique(s), {len(ctx['iocs'])} IOC(s), "
+                f"{ctx['recalled_count']} historical verdict(s) recalled. "
+                f"Uncollected telemetry: {NOT_RECORDED}."
+            )
         phases_trace.append(
             {
                 "phase_id": phase.id,
@@ -240,6 +269,7 @@ async def execute_workflow_run(
                 "started_at_wib": started_wib,
                 "completed_at_wib": format_wib(utc_now()),
                 "summary": summary,
+                **trace_meta,
             }
         )
 

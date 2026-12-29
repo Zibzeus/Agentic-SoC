@@ -12,10 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.shared.definitions import load_all_agents
+from packages.shared.definitions import load_all_agents, wrap_untrusted_tool_result
 from packages.shared.runtime_config import get_float_setting, get_int_setting
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry
+from services.api.core.llm_runtime import invoke_tenant_llm, should_use_live_llm
 from services.api.core.memory import recall_verdicts
 from services.api.core.skill_supply_chain import (
     CURATED_BY_SLUG,
@@ -746,12 +747,49 @@ async def delete_swarm(session: AsyncSession, *, tenant_id: str, swarm_id: str, 
 async def _evaluate_member(
     agent: dict[str, Any],
     *,
+    session: AsyncSession,
+    tenant_id: str,
+    actor: str,
     objective: str,
     context: dict[str, Any],
+    use_live_llm: bool,
 ) -> dict[str, Any]:
-    await asyncio.sleep(0)
     active_skills = [s for s in agent.get("skills", []) if s.get("enabled", True)]
     skill_names = [s["name"] for s in active_skills]
+    if use_live_llm:
+        skill_block = "\n".join(f"- {s['name']}: {s.get('instructions', '')}" for s in active_skills)
+        wrapped_ctx = wrap_untrusted_tool_result("soc-database", "swarm_target", str(context))
+        sys_prompt = (
+            f"{agent.get('system_prompt') or 'You are a SOC specialist agent.'}\n"
+            f"Attached skills:\n{skill_block or 'none'}\n"
+            "Be concise (3-4 sentences). Report missing telemetry as 'Not recorded'."
+        )
+        res = await invoke_tenant_llm(
+            session,
+            tenant_id=tenant_id,
+            tier=str(agent.get("tier") or "L2"),
+            explicit_model=str(agent.get("model_override") or "") or None,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"Objective: {objective}\nTarget evidence:\n{wrapped_ctx}"},
+            ],
+            max_tokens=220,
+            actor=actor,
+        )
+        return {
+            "agent_id": agent["id"],
+            "agent_name": agent["name"],
+            "tier": agent["tier"],
+            "skills_applied": skill_names,
+            "tools_available": list(agent.get("tools") or []),
+            "model": res["model"],
+            "tokens_used": res["usage"]["total_tokens"],
+            "estimated_usd": res["usage"]["estimated_usd"],
+            "latency_ms": res["latency_ms"],
+            "summary": res["content"],
+        }
+
+    await asyncio.sleep(0)
     skill_note = ", ".join(skill_names) if skill_names else "none attached"
     summary = (
         f"[{agent['tier']}] {agent['name']} assessed '{context['title']}' "
@@ -821,22 +859,74 @@ async def run_agent_swarm(
         "recalled": len(await recall_verdicts(session, tenant_id=tenant_id, query=title, top_k=3)),
     }
 
-    member_outputs = list(
-        await asyncio.gather(
-            *[_evaluate_member(m, objective=objective or swarm.description or "Investigate target", context=context) for m in members]
+    use_live_llm = should_use_live_llm()
+    goal = objective or swarm.description or "Investigate target"
+    member_outputs: list[dict[str, Any]] = []
+    if use_live_llm:
+        for m in members:
+            member_outputs.append(
+                await _evaluate_member(
+                    m,
+                    session=session,
+                    tenant_id=tenant_id,
+                    actor=actor,
+                    objective=goal,
+                    context=context,
+                    use_live_llm=True,
+                )
+            )
+    else:
+        member_outputs = list(
+            await asyncio.gather(
+                *[
+                    _evaluate_member(
+                        m,
+                        session=session,
+                        tenant_id=tenant_id,
+                        actor=actor,
+                        objective=goal,
+                        context=context,
+                        use_live_llm=False,
+                    )
+                    for m in members
+                ]
+            )
         )
-    )
 
     coord_name = coordinator["name"] if coordinator else swarm.coordinator_agent_id
     total_skills = sum(len(o["skills_applied"]) for o in member_outputs)
-    synthesis = (
-        f"Coordinator '{coord_name}' synthesized {len(member_outputs)} parallel specialist agent(s) "
-        f"({total_skills} skill attachment(s) applied) on '{title}': "
-        f"{context['finding_count']} finding(s), {len(context['hosts'])} host(s), "
-        f"{len(context['mitres'])} MITRE technique(s), {len(context['iocs'])} IOC(s), "
-        f"{context['recalled']} recalled verdict(s). "
-        f"Blind spots: uncollected memory/PCAP telemetry remains '{NOT_RECORDED}'."
-    )
+    total_spent = sum(float(o.get("estimated_usd") or 0.0) for o in member_outputs)
+    if use_live_llm:
+        member_digest = "\n".join(f"- {o['agent_name']} ({o['tier']}): {o['summary']}" for o in member_outputs)
+        coord_res = await invoke_tenant_llm(
+            session,
+            tenant_id=tenant_id,
+            tier=str((coordinator or {}).get("tier") or "L2"),
+            explicit_model=str((coordinator or {}).get("model_override") or "") or None,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are coordinator '{coord_name}'. Synthesize specialist reports into one concise "
+                        "SOC brief with next checks. State missing telemetry as 'Not recorded'."
+                    ),
+                },
+                {"role": "user", "content": f"Target: {title}\nObjective: {goal}\nSpecialist outputs:\n{member_digest}"},
+            ],
+            max_tokens=280,
+            actor=actor,
+        )
+        synthesis = coord_res["content"]
+        total_spent = round(total_spent + float(coord_res["usage"]["estimated_usd"]), 6)
+    else:
+        synthesis = (
+            f"Coordinator '{coord_name}' synthesized {len(member_outputs)} parallel specialist agent(s) "
+            f"({total_skills} skill attachment(s) applied) on '{title}': "
+            f"{context['finding_count']} finding(s), {len(context['hosts'])} host(s), "
+            f"{len(context['mitres'])} MITRE technique(s), {len(context['iocs'])} IOC(s), "
+            f"{context['recalled']} recalled verdict(s). "
+            f"Blind spots: uncollected memory/PCAP telemetry remains '{NOT_RECORDED}'."
+        )
 
     run_id = f"swrun-{uuid.uuid4().hex[:12]}"
     now = utc_now()
@@ -850,7 +940,7 @@ async def run_agent_swarm(
         objective=objective or swarm.description,
         status="completed",
         rounds_completed=1,
-        spent_usd=0.0,
+        spent_usd=total_spent,
         member_outputs_json=member_outputs,
         synthesis=synthesis,
         created_by=actor,

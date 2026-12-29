@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { apiFetch, DeepHuntItem, FinOpsSummary, formatError } from '../api'
+import { AIProviderConfig, apiFetch, BifrostModelsResponse, DeepHuntItem, FinOpsSummary, formatError } from '../api'
 import { Icon } from '../components/Icons'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
@@ -16,8 +16,9 @@ export default function DeepHunt({ onNotify }: { onNotify?: (msg: string) => voi
   const [maxRounds, setMaxRounds] = useState(3)
   const [maxTokens, setMaxTokens] = useState(2000)
   const [budgetUsd, setBudgetUsd] = useState(0)
-  const [model, setModel] = useState('ollama/qwen2.5:7b')
-  const [mockMode, setMockMode] = useState(true)
+  const [model, setModel] = useState('ollama/foundation-sec-8b-reasoning')
+  const [modelOptions, setModelOptions] = useState<string[]>(['ollama/foundation-sec-8b-reasoning'])
+  const [mockMode, setMockMode] = useState(false)
   const [selected, setSelected] = useState<DeepHuntItem | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -28,11 +29,22 @@ export default function DeepHunt({ onNotify }: { onNotify?: (msg: string) => voi
     setError('')
     Promise.all([
       apiFetch<DeepHuntItem[]>('/api/v1/hunts/deep'),
-      apiFetch<FinOpsSummary>('/api/v1/finops/summary')
+      apiFetch<FinOpsSummary>('/api/v1/finops/summary'),
+      apiFetch<AIProviderConfig>('/api/v1/ai/providers').catch(() => null),
+      apiFetch<BifrostModelsResponse>('/api/v1/ai/bifrost/models').catch(() => null)
     ])
-      .then(([list, fo]) => {
+      .then(([list, fo, aiCfg, bf]) => {
         setHunts(list)
         setFinops(fo)
+        const pool = Array.from(
+          new Set([
+            ...(bf?.models || []),
+            ...(aiCfg?.tier_models?.hunt ? [aiCfg.tier_models.hunt] : []),
+            'ollama/foundation-sec-8b-reasoning'
+          ])
+        )
+        setModelOptions(pool)
+        if (aiCfg?.tier_models?.hunt) setModel(aiCfg.tier_models.hunt)
         setSelected((prev) => (prev && list.some((h) => h.id === prev.id) ? prev : list[0] ?? null))
       })
       .catch((err) => setError(formatError(err)))
@@ -136,18 +148,25 @@ export default function DeepHunt({ onNotify }: { onNotify?: (msg: string) => voi
           <input id="hunt-budget" name="budget_usd" type="number" step="0.01" min={0} max={50} value={budgetUsd} onChange={(e) => setBudgetUsd(Number(e.target.value))} className="vg-input" />
         </div>
         <div className="md:col-span-2">
-          <label htmlFor="hunt-model" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Model Route</label>
-          <select id="hunt-model" name="model" value={model} onChange={(e) => setModel(e.target.value)} className="vg-select">
-            <option value="ollama/qwen2.5:7b">ollama/qwen2.5:7b ($0.00 air-gapped)</option>
-            <option value="gpt-4o-mini">gpt-4o-mini (FinOps metered)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash (FinOps metered)</option>
-            <option value="claude-3-5-sonnet">claude-3-5-sonnet (FinOps metered)</option>
-          </select>
+          <label htmlFor="hunt-model" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '4px' }}>Model Route (Live Bifrost)</label>
+          <input
+            id="hunt-model"
+            name="model"
+            type="text"
+            list="hunt-models-list"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            className="vg-input"
+            style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}
+          />
+          <datalist id="hunt-models-list">
+            {modelOptions.map((m) => <option key={m} value={m} />)}
+          </datalist>
         </div>
         <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '8px' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.75rem', color: 'var(--tx1)' }}>
             <input type="checkbox" checked={mockMode} onChange={(e) => setMockMode(e.target.checked)} />
-            Mock mode
+            Dry mock
           </label>
         </div>
         <div className="md:col-span-6">

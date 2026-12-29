@@ -91,6 +91,8 @@ flowchart TB
 | Hybrid Active + Passive STIX 2.1, TAXII 2.1 & CISA KEV | OASIS STIX/TAXII 2.1 / CISA | Shipped |
 | Vendor-Agnostic `openai_compatible` Auto-Discover & Local SLM Profile | Agentic-Soc | Shipped |
 | Proxied OpenAPI Docs (`/docs`, `/redoc`, `/openapi.json`) & `Docs & API` Page | Agentic-Soc | Shipped |
+| Bifrost Dynamic Provider Sync & Real End-to-End LLM Runtime (`llm_runtime.py`) | Agentic-Soc / Bifrost v2.2.x | Shipped |
+| Grounded Multi-Turn Copilot Chat (`POST /api/v1/copilot/chat`) | Agentic-Soc | Shipped |
 
 ## Database Tables (All 23 Tenant Tables RLS-Enforced)
 

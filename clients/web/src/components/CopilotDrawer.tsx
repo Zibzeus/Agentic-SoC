@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { apiFetch, DeepHuntItem, formatError, LedgerVerification, VerdictMatch } from '../api'
+import { apiFetch, CopilotChatResponse, DeepHuntItem, formatError, LedgerVerification } from '../api'
 import { Icon } from './Icons'
 
 interface CopilotMessage {
@@ -23,9 +23,9 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
     {
       id: 'welcome',
       role: 'assistant',
-      title: 'Agentic-Soc Copilot',
-      body: 'Query System of Learning verdict memory, run a quick zero-cost air-gapped Deep Hunt, or verify the SHA-256 decision ledger directly from any screen.',
-      meta: 'Human-on-the-loop · Read/propose only'
+      title: 'Agentic-Soc Copilot (Live Bifrost)',
+      body: 'Ask questions grounded in live cases, findings, CISA KEV threat intel, and verdict memory. Prefix with "hunt " to launch a real bounded Deep Hunt, or click Verify Ledger.',
+      meta: 'Human-on-the-loop · Read/propose only · Strict fail-closed'
     }
   ])
 
@@ -52,52 +52,59 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
     }
   }
 
-  const submitQuery = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const q = input.trim()
+  const sendPrompt = async (promptText: string) => {
+    const q = promptText.trim()
     if (!q) return
     setInput('')
     setBusy(true)
-    pushMsg({ role: 'user', title: 'Operator', body: q })
+    const userMsg: CopilotMessage = { id: `${Date.now()}-u`, role: 'user', title: 'Operator', body: q }
+    const nextHistory = [...messages, userMsg]
+    setMessages(nextHistory)
+
     try {
       if (q.toLowerCase().startsWith('hunt ')) {
         const res = await apiFetch<DeepHuntItem>('/api/v1/hunts/deep', {
           method: 'POST',
           body: JSON.stringify({
             hypothesis: q.slice(5).trim(),
-            max_rounds: 2,
-            max_tokens: 1200,
+            max_rounds: 1,
+            max_tokens: 512,
             budget_usd: 0.0,
-            model: 'ollama/qwen2.5:7b',
-            mock_mode: true
+            mock_mode: false
           })
         })
         pushMsg({
           role: 'assistant',
           title: `Deep Hunt (${res.stop_reason})`,
           body: res.rounds.map((r) => `R${r.round}: ${r.synthesis}`).join('\n'),
-          meta: `${res.tokens_used} tokens · $${res.spent_usd} · ${res.what_it_cannot_see.length} blind spots noted`
+          meta: `${res.model} · ${res.tokens_used} tokens · $${res.spent_usd} · ${res.what_it_cannot_see.length} blind spots`
         })
       } else {
-        const matches = await apiFetch<VerdictMatch[]>(
-          `/api/v1/memory/recall?q=${encodeURIComponent(q)}&top_k=3`
-        )
+        const historyPayload = nextHistory
+          .filter((m) => m.id !== 'welcome')
+          .slice(-8)
+          .map((m) => ({ role: m.role, content: m.body }))
+        const res = await apiFetch<CopilotChatResponse>('/api/v1/copilot/chat', {
+          method: 'POST',
+          body: JSON.stringify({ messages: historyPayload, max_tokens: 400 })
+        })
         pushMsg({
           role: 'assistant',
-          title: matches.length ? `Recalled ${matches.length} similar verdict(s)` : 'No prior verdict match',
-          body: matches.length
-            ? matches
-                .map((m) => `• ${m.entity_key} [${m.verdict}] (sim ${m.similarity}): ${m.summary}`)
-                .join('\n')
-            : 'No historical verdicts matched that query yet. Prefix with "hunt " to run a bounded zero-cost hunt.',
-          meta: 'System of Learning · pgvector recall'
+          title: 'Copilot',
+          body: res.reply,
+          meta: `${res.model} · ${res.usage.total_tokens} tok · $${res.usage.estimated_usd.toFixed(6)} · ${res.latency_ms} ms · ctx(c=${res.context_counts.cases}, f=${res.context_counts.findings}, ti=${res.context_counts.iocs})`
         })
       }
     } catch (err) {
-      pushMsg({ role: 'assistant', title: 'Request failed', body: formatError(err) })
+      pushMsg({ role: 'assistant', title: 'Bifrost Request Failed', body: formatError(err) })
     } finally {
       setBusy(false)
     }
+  }
+
+  const submitQuery = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await sendPrompt(input)
   }
 
   return (
@@ -117,7 +124,7 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
             <Icon name="sparkle" size={16} />
           </span>
           <strong style={{ fontSize: '0.875rem' }}>Ask Agentic-Soc</strong>
-          <span className="vg-pill ac" style={{ fontSize: '0.6875rem' }}>Copilot</span>
+          <span className="vg-pill ac" style={{ fontSize: '0.6875rem' }}>Live AI</span>
         </div>
         <button
           type="button"
@@ -139,9 +146,18 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
           className="vg-btn"
           style={{ minHeight: '26px', fontSize: '0.6875rem' }}
           disabled={busy}
-          onClick={() => setInput('hunt PowerShell LSASS lateral')}
+          onClick={() => void sendPrompt('Summarize open cases, recent critical findings, and top CISA KEV items briefly.')}
         >
-          <Icon name="hunt" size={12} /> Draft Deep Hunt
+          <Icon name="cases" size={12} /> Summarize Cases
+        </button>
+        <button
+          type="button"
+          className="vg-btn"
+          style={{ minHeight: '26px', fontSize: '0.6875rem' }}
+          disabled={busy}
+          onClick={() => setInput('hunt PowerShell WINWORD')}
+        >
+          <Icon name="hunt" size={12} /> Real Deep Hunt
         </button>
         {onNavigate && (
           <button
@@ -150,7 +166,7 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
             style={{ minHeight: '26px', fontSize: '0.6875rem' }}
             onClick={() => onNavigate('cases')}
           >
-            <Icon name="cases" size={12} /> Cases
+            Cases
           </button>
         )}
       </div>
@@ -175,21 +191,27 @@ export default function CopilotDrawer({ open, onClose, onNavigate }: CopilotDraw
             {m.meta && <div style={{ marginTop: '6px', fontSize: '0.6875rem', color: 'var(--tx3)', fontFamily: 'var(--font-mono)' }}>{m.meta}</div>}
           </div>
         ))}
+        {busy && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--tx2)', fontFamily: 'var(--font-mono)', padding: '6px 10px' }}>
+            Thinking via Bifrost…
+          </div>
+        )}
       </div>
 
       <form onSubmit={submitQuery} style={{ padding: '10px 12px', borderTop: '1px solid var(--ln1)', display: 'flex', gap: '6px' }}>
         <label htmlFor="copilot-input" className="visually-hidden">
-          Query verdict memory or prefix with hunt
+          Ask Copilot or prefix with hunt
         </label>
         <input
           id="copilot-input"
           className="vg-input"
           value={input}
+          disabled={busy}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask memory or type 'hunt ...'"
+          placeholder="Ask Copilot or type 'hunt ...'"
         />
         <button type="submit" className="vg-btn vg-btn-primary" disabled={busy}>
-          Run
+          Send
         </button>
       </form>
     </aside>
