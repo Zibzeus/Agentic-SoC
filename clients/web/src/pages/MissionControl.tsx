@@ -8,6 +8,7 @@ import {
   formatError,
   InstallReadiness,
   LedgerVerification,
+  OnboardingChecklist,
   ResweepMatch,
   SlaSummary,
   SourceHealth
@@ -43,6 +44,7 @@ export default function MissionControl({
   const [ledger, setLedger] = useState<LedgerVerification | null>(null)
   const [resweepHits, setResweepHits] = useState<ResweepMatch[]>([])
   const [sla, setSla] = useState<SlaSummary | null>(null)
+  const [checklist, setChecklist] = useState<OnboardingChecklist | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -59,9 +61,10 @@ export default function MissionControl({
       apiFetch<AgentDef[]>('/api/v1/agents'),
       apiFetch<LedgerVerification>('/api/v1/ledger/verify'),
       apiFetch<ResweepMatch[]>('/api/v1/threat-intel/resweep/matches'),
-      apiFetch<SlaSummary>('/api/v1/sla/summary').catch(() => null)
+      apiFetch<SlaSummary>('/api/v1/sla/summary').catch(() => null),
+      apiFetch<OnboardingChecklist>('/api/v1/onboarding/checklist').catch(() => null)
     ])
-      .then(([r, s, a, c, f, fo, ag, lv, hits, slaRes]) => {
+      .then(([r, s, a, c, f, fo, ag, lv, hits, slaRes, chk]) => {
         setReadiness(r)
         setSources(s)
         setApprovals(a)
@@ -72,6 +75,7 @@ export default function MissionControl({
         setLedger(lv)
         setResweepHits(hits)
         setSla(slaRes)
+        setChecklist(chk)
       })
       .catch((err) => setError(formatError(err)))
       .finally(() => setLoading(false))
@@ -172,6 +176,34 @@ export default function MissionControl({
             <StatCell label="Ingested Findings" value={findings.length} sub="Multi-stage correlated" tone="var(--sev-high)" />
             <StatCell label="LLM Spend (Measured)" value={spendLabel} sub={finops ? `${finops.total_tokens} tokens` : 'FinOps Ledger'} tone="var(--good)" />
           </div>
+
+          {checklist && (
+            <section className="vg-card" style={{ padding: '14px 16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                <h2 className="vg-section-title">Go-Live Onboarding Checklist</h2>
+                <span className={`vg-pill ${checklist.pct === 100 ? 'good' : 'fair'}`} style={{ fontFamily: 'var(--font-mono)' }}>
+                  {checklist.ready_count}/{checklist.total_count} ready ({checklist.pct}%)
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '8px' }}>
+                {checklist.items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="vg-panel"
+                    onClick={() => onNavigate?.(item.tab as Tab)}
+                    style={{ textAlign: 'left', padding: '10px 12px', cursor: 'pointer', border: '1px solid var(--ln1)' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--tx0)' }}>{item.title}</span>
+                      <span className={`vg-pill ${item.ok ? 'good' : 'fair'}`}>{item.ok ? 'READY' : 'SETUP'}</span>
+                    </div>
+                    <div style={{ marginTop: '4px', fontSize: '0.6875rem', color: 'var(--tx2)' }}>{item.detail}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="lg:col-span-2" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

@@ -793,3 +793,50 @@ export interface SlaSummary {
   avg_mttr_min: number | string
   cases: SlaCaseItem[]
 }
+
+export interface PullAlertsResult {
+  integration_id: string
+  adapter_id: string
+  source_id: string
+  fetched: number
+  ingested: number
+  skipped: number
+  cases_created: number
+  pulled_at_wib: string
+}
+
+export interface PublicTiSyncResult {
+  feed: string
+  source: string
+  label: string
+  fetched: number
+  ingested: number
+  skipped: number
+  resweep_matches: number
+  ingested_items: IngestedIocPreview[]
+  synced_at_wib: string
+}
+
+export interface IocEnrichmentItem {
+  provider: string
+  verdict: string
+  score: number | null
+  summary: string
+  cached: boolean
+  enriched_at_wib: string
+}
+
+export interface IocEnrichmentResult {
+  ioc_type: string
+  value: string
+  local_watchlist_hits: Array<{ source: string; severity: string; description: string; cve_id: string | null }>
+  configured_providers: string[]
+  results: IocEnrichmentItem[]
+}
+
+export interface OnboardingChecklist {
+  ready_count: number
+  total_count: number
+  pct: number
+  items: Array<{ key: string; title: string; ok: boolean; detail: string; tab: string }>
+}

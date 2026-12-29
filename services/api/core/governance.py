@@ -426,7 +426,7 @@ async def dispatch_approved_action(
     base_url = os.getenv("SIEM_BASE_URL", "").strip()
     now = utc_now()
 
-    if dry_run or not base_url:
+    if dry_run:
         row.status = ApprovalStatus.EXECUTED.value
         row.executed_at = now
         row.execution_result_json = {
@@ -436,48 +436,116 @@ async def dispatch_approved_action(
             "action_type": row.action_type,
             "parameters": row.parameters_json or {},
             "dispatched_by": actor,
-            "note": (
-                "Safe dry-run completed (CONTAINMENT_DRY_RUN=true or connector base_url unset)."
-            ),
+            "note": "Safe dry-run completed (CONTAINMENT_DRY_RUN=true).",
         }
         event_type = "approval.dispatched"
     else:
+        from sqlalchemy import select as sa_select
+
+        from services.api.core.integrations import _decrypt_integration_secrets
+        from services.api.db.models import IntegrationModel
+        from services.connectors.pull_adapters import execute_connector_containment
         from services.connectors.siem_generic import GenericSiemConnector
         from services.mcp_runner.main import _assert_egress_allowed
 
-        try:
-            _assert_egress_allowed(base_url)
-            conn = GenericSiemConnector(
-                base_url=base_url,
-                api_token=os.getenv("SIEM_API_TOKEN") or None,
+        int_rows = (
+            await session.execute(
+                sa_select(IntegrationModel).where(
+                    IntegrationModel.tenant_id == tenant_id,
+                    IntegrationModel.enabled.is_(True),
+                )
             )
-            result = await conn.execute_approved_action(
-                row.action_type,
-                row.parameters_json or {},
-                idempotency_key=row.id,
-            )
+        ).scalars().all()
+        target_key = (row.target_connector or "").lower().strip()
+        matched_int = next(
+            (i for i in int_rows if i.id.lower() == target_key or (i.base_id or "").lower() == target_key),
+            None,
+        )
+
+        if matched_int is not None:
+            try:
+                adapter_id = (matched_int.base_id or matched_int.id).lower().strip()
+                secrets = _decrypt_integration_secrets(matched_int)
+                result = await execute_connector_containment(
+                    adapter_id,
+                    dict(matched_int.config_json or {}),
+                    secrets,
+                    action_type=row.action_type,
+                    parameters=row.parameters_json or {},
+                    idempotency_key=row.id,
+                )
+                row.status = ApprovalStatus.EXECUTED.value
+                row.executed_at = now
+                row.execution_result_json = {
+                    "mode": "live",
+                    "adapter": adapter_id,
+                    "integration_id": matched_int.id,
+                    "idempotency_key": row.id,
+                    "target_connector": row.target_connector,
+                    "action_type": row.action_type,
+                    "dispatched_by": actor,
+                    "response": result,
+                }
+                event_type = "approval.dispatched"
+            except Exception as exc:
+                row.status = ApprovalStatus.FAILED.value
+                row.execution_result_json = {
+                    "mode": "live",
+                    "integration_id": matched_int.id,
+                    "idempotency_key": row.id,
+                    "target_connector": row.target_connector,
+                    "action_type": row.action_type,
+                    "dispatched_by": actor,
+                    "error": str(getattr(exc, "detail", exc)),
+                }
+                event_type = "approval.dispatch_failed"
+        elif base_url:
+            try:
+                _assert_egress_allowed(base_url)
+                conn = GenericSiemConnector(
+                    base_url=base_url,
+                    api_token=os.getenv("SIEM_API_TOKEN") or None,
+                )
+                result = await conn.execute_approved_action(
+                    row.action_type,
+                    row.parameters_json or {},
+                    idempotency_key=row.id,
+                )
+                row.status = ApprovalStatus.EXECUTED.value
+                row.executed_at = now
+                row.execution_result_json = {
+                    "mode": "live",
+                    "idempotency_key": row.id,
+                    "target_connector": row.target_connector,
+                    "action_type": row.action_type,
+                    "dispatched_by": actor,
+                    "response": result,
+                }
+                event_type = "approval.dispatched"
+            except Exception as exc:
+                row.status = ApprovalStatus.FAILED.value
+                row.execution_result_json = {
+                    "mode": "live",
+                    "idempotency_key": row.id,
+                    "target_connector": row.target_connector,
+                    "action_type": row.action_type,
+                    "dispatched_by": actor,
+                    "error": str(getattr(exc, "detail", exc)),
+                }
+                event_type = "approval.dispatch_failed"
+        else:
             row.status = ApprovalStatus.EXECUTED.value
             row.executed_at = now
             row.execution_result_json = {
-                "mode": "live",
+                "mode": "dry_run",
                 "idempotency_key": row.id,
                 "target_connector": row.target_connector,
                 "action_type": row.action_type,
+                "parameters": row.parameters_json or {},
                 "dispatched_by": actor,
-                "response": result,
+                "note": "No enabled containment integration or SIEM_BASE_URL configured; completed as dry-run.",
             }
             event_type = "approval.dispatched"
-        except Exception as exc:
-            row.status = ApprovalStatus.FAILED.value
-            row.execution_result_json = {
-                "mode": "live",
-                "idempotency_key": row.id,
-                "target_connector": row.target_connector,
-                "action_type": row.action_type,
-                "dispatched_by": actor,
-                "error": str(getattr(exc, "detail", exc)),
-            }
-            event_type = "approval.dispatch_failed"
 
     await append_ledger_entry(
         session,

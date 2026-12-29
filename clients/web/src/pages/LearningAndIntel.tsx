@@ -4,7 +4,9 @@ import {
   downloadFile,
   formatError,
   IngestedIocPreview,
+  IocEnrichmentResult,
   IOCItem,
+  PublicTiSyncResult,
   ResweepMatch,
   StixIngestResult,
   TaxiiFeed,
@@ -58,6 +60,9 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     api_key: ''
   })
   const [lastIngestMeta, setLastIngestMeta] = useState<{ label: string; ingested: number; skipped: number; items: IngestedIocPreview[] } | null>(null)
+  const [enrichType, setEnrichType] = useState('ip')
+  const [enrichValue, setEnrichValue] = useState('')
+  const [enrichResult, setEnrichResult] = useState<IocEnrichmentResult | null>(null)
   const [iocSearch, setIocSearch] = useState('')
   const [iocSourceFilter, setIocSourceFilter] = useState('all')
   const [iocTypeFilter, setIocTypeFilter] = useState('all')
@@ -265,6 +270,43 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
     }
   }
 
+  const syncPublicFeed = async (feed: 'feodo' | 'cins' | 'blocklist_de', label: string) => {
+    setError('')
+    setBusyAction(`pub-${feed}`)
+    try {
+      const res = await apiFetch<PublicTiSyncResult>('/api/v1/threat-intel/feeds/public/sync', {
+        method: 'POST',
+        body: JSON.stringify({ feed, limit: 50 })
+      })
+      setLastIngestMeta({ label, ingested: res.ingested, skipped: res.skipped, items: res.ingested_items || [] })
+      announce(`${label}: +${res.ingested} new IOC(s), ${res.skipped} skipped, ${res.resweep_matches} re-sweep hit(s).`)
+      reloadIntel()
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const runEnrich = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!enrichValue.trim()) return
+    setError('')
+    setBusyAction('enrich')
+    try {
+      const res = await apiFetch<IocEnrichmentResult>('/api/v1/threat-intel/enrich', {
+        method: 'POST',
+        body: JSON.stringify({ ioc_type: enrichType, value: enrichValue.trim(), force_refresh: false })
+      })
+      setEnrichResult(res)
+      announce(`Enriched ${res.value}: ${res.local_watchlist_hits.length} local hit(s), ${res.results.length} BYOK result(s).`)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusyAction('')
+    }
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
@@ -299,6 +341,68 @@ export default function LearningAndIntel({ onNotify }: { onNotify?: (msg: string
 
       {error && <StatusBanner tone="error" message={error} onRetry={reloadIntel} />}
       {msg && <StatusBanner tone="success" message={msg} />}
+
+      <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h2 className="vg-section-title">Free Public TI Feeds (No API Key Required)</h2>
+            <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--tx2)' }}>
+              Pull live botnet C2 and active attacker IPs directly into the watchlist and run retrospective re-sweep.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button type="button" className="vg-btn vg-btn-primary" disabled={busyAction === 'pub-feodo'} onClick={() => syncPublicFeed('feodo', 'Abuse.ch Feodo Tracker')}>
+              {busyAction === 'pub-feodo' ? 'Syncing…' : 'Sync Feodo C2'}
+            </button>
+            <button type="button" className="vg-btn" disabled={busyAction === 'pub-cins'} onClick={() => syncPublicFeed('cins', 'CINS Army')}>
+              {busyAction === 'pub-cins' ? 'Syncing…' : 'Sync CINS Army'}
+            </button>
+            <button type="button" className="vg-btn" disabled={busyAction === 'pub-blocklist_de'} onClick={() => syncPublicFeed('blocklist_de', 'Blocklist.de')}>
+              {busyAction === 'pub-blocklist_de' ? 'Syncing…' : 'Sync Blocklist.de'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <h2 className="vg-section-title">Live IOC Enrichment (Local Watchlist + BYOK Providers)</h2>
+        <form onSubmit={runEnrich} style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div style={{ width: '110px' }}>
+            <label htmlFor="enrich-type" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Type</label>
+            <select id="enrich-type" className="vg-select" value={enrichType} onChange={(e) => setEnrichType(e.target.value)}>
+              <option value="ip">ip</option>
+              <option value="domain">domain</option>
+              <option value="hash">hash</option>
+              <option value="url">url</option>
+            </select>
+          </div>
+          <div style={{ flex: 1, minWidth: '200px' }}>
+            <label htmlFor="enrich-value" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--tx2)', marginBottom: '3px' }}>Indicator</label>
+            <input id="enrich-value" className="vg-input" placeholder="e.g. 50.16.16.211 or suspicious.example" value={enrichValue} onChange={(e) => setEnrichValue(e.target.value)} />
+          </div>
+          <button type="submit" className="vg-btn vg-btn-primary" disabled={busyAction === 'enrich'}>
+            {busyAction === 'enrich' ? 'Enriching…' : 'Enrich IOC'}
+          </button>
+        </form>
+        {enrichResult && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.8125rem' }}>
+            <div style={{ color: 'var(--tx2)', fontSize: '0.75rem' }}>
+              Local watchlist hits: <strong style={{ color: 'var(--tx0)' }}>{enrichResult.local_watchlist_hits.length}</strong> · Configured BYOK providers: <span className="font-mono">{enrichResult.configured_providers.length ? enrichResult.configured_providers.join(', ') : 'none (add VT / AbuseIPDB / GreyNoise / Shodan / OTX / MISP in Integrations)'}</span>
+            </div>
+            {enrichResult.results.map((r) => (
+              <div key={r.provider} className="vg-panel" style={{ padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div>
+                  <span className="font-mono" style={{ fontWeight: 600, color: 'var(--ac)' }}>{r.provider}</span>{' '}
+                  <span className={`vg-pill ${r.verdict === 'malicious' ? 'poor' : r.verdict === 'suspicious' ? 'fair' : r.verdict === 'benign' ? 'good' : ''}`}>{r.verdict}</span>
+                  {r.score !== null && <span className="font-mono" style={{ marginLeft: '6px', color: 'var(--tx2)' }}>score {r.score}</span>}
+                  <span style={{ marginLeft: '8px', color: 'var(--tx1)' }}>{r.summary}</span>
+                </div>
+                <span className="font-mono" style={{ fontSize: '0.6875rem', color: 'var(--tx3)' }}>{r.cached ? 'cached · ' : ''}{r.enriched_at_wib}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {lastIngestMeta && (
         <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>

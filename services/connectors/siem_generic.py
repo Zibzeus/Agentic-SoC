@@ -11,7 +11,7 @@ import httpx
 
 from packages.shared.schemas import FindingCreate, Severity
 
-SUPPORTED_FORMATS = frozenset({"auto", "ocsf", "ecs", "wazuh", "splunk", "generic"})
+SUPPORTED_FORMATS = frozenset({"auto", "ocsf", "ecs", "wazuh", "splunk", "crowdstrike", "extrahop", "generic"})
 
 
 def _as_list(value: Any) -> list[str]:
@@ -58,6 +58,26 @@ def _map_severity(raw: Any, *, fmt: str = "generic") -> Severity:
             if num >= 3:
                 return Severity.LOW
             return Severity.INFO
+        if fmt == "crowdstrike":
+            if num >= 80:
+                return Severity.CRITICAL
+            if num >= 60:
+                return Severity.HIGH
+            if num >= 40:
+                return Severity.MEDIUM
+            if num >= 20:
+                return Severity.LOW
+            return Severity.INFO
+        if fmt == "extrahop":
+            if num >= 80:
+                return Severity.CRITICAL
+            if num >= 60:
+                return Severity.HIGH
+            if num >= 35:
+                return Severity.MEDIUM
+            if num >= 15:
+                return Severity.LOW
+            return Severity.INFO
         if fmt == "ecs":
             if num >= 90:
                 return Severity.CRITICAL
@@ -99,6 +119,17 @@ def detect_payload_format(record: dict[str, Any]) -> str:
         )
     ):
         return "ecs"
+    if "composite_id" in record or "detection_id" in record or (
+        isinstance(record.get("behaviors"), list) and isinstance(record.get("device"), dict)
+    ):
+        return "crowdstrike"
+    if "risk_score" in record and (
+        isinstance(record.get("participants"), list)
+        or isinstance(record.get("categories"), list)
+        or "mitre_tactics" in record
+        or "mitre_techniques" in record
+    ):
+        return "extrahop"
     if any(k in record for k in ("search_name", "sourcetype", "sid")) or (
         "urgency" in record and ("dest" in record or "src" in record)
     ):
@@ -232,6 +263,97 @@ def normalize_siem_record(
         user = str(evt.get("user") or evt.get("src_user") or evt.get("actor") or "")
         mitre = _as_list(evt.get("mitre_techniques") or evt.get("annotations", {}).get("mitre_attack") or record.get("mitre_techniques"))
         iocs = _as_list(evt.get("iocs") or evt.get("ioc") or record.get("iocs"))
+
+    elif detected == "crowdstrike":
+        behaviors = record.get("behaviors") if isinstance(record.get("behaviors"), list) else []
+        b0 = behaviors[0] if behaviors and isinstance(behaviors[0], dict) else {}
+        device = record.get("device") if isinstance(record.get("device"), dict) else {}
+        ext_id = record.get("composite_id") or record.get("detection_id") or record.get("id")
+        title = str(
+            record.get("name")
+            or record.get("display_name")
+            or b0.get("display_name")
+            or b0.get("scenario")
+            or b0.get("tactic")
+            or "CrowdStrike Falcon Detection"
+        )[:500]
+        description = str(
+            record.get("description")
+            or b0.get("description")
+            or record.get("cmdline")
+            or b0.get("cmdline")
+            or ""
+        )
+        severity = _map_severity(
+            record.get("severity")
+            or record.get("max_severity")
+            or b0.get("severity")
+            or record.get("severity_name"),
+            fmt="crowdstrike",
+        )
+        host = str(device.get("hostname") or record.get("hostname") or record.get("host_name") or "")
+        ip = str(
+            device.get("local_ip")
+            or device.get("external_ip")
+            or record.get("local_ip")
+            or record.get("external_ip")
+            or ""
+        )
+        user = str(
+            record.get("user_name")
+            or b0.get("user_name")
+            or device.get("last_logged_in_user")
+            or ""
+        )
+        mitre_items: list[str] = []
+        for raw_m in (record.get("technique_id"), b0.get("technique_id")):
+            mitre_items.extend(_as_list(raw_m))
+        for beh in behaviors:
+            if isinstance(beh, dict) and beh.get("technique_id"):
+                mitre_items.extend(_as_list(beh.get("technique_id")))
+        mitre = list(dict.fromkeys(mitre_items))
+        ioc_items: list[str] = []
+        for raw_i in (record.get("ioc_value"), record.get("sha256"), b0.get("ioc_value"), b0.get("sha256")):
+            ioc_items.extend(_as_list(raw_i))
+        for beh in behaviors:
+            if isinstance(beh, dict):
+                ioc_items.extend(_as_list(beh.get("ioc_value")))
+                ioc_items.extend(_as_list(beh.get("sha256")))
+        iocs = list(dict.fromkeys(ioc_items))
+
+    elif detected == "extrahop":
+        participants = record.get("participants") if isinstance(record.get("participants"), list) else []
+        ext_id = record.get("id") or record.get("detection_id")
+        title = str(record.get("title") or record.get("type") or "ExtraHop Reveal(x) Detection")[:500]
+        description = str(record.get("description") or "")
+        severity = _map_severity(record.get("risk_score") or record.get("severity"), fmt="extrahop")
+        host = ""
+        ip = ""
+        ioc_items = []
+        for role_pref in ("offender", "victim", ""):
+            for p in participants:
+                if not isinstance(p, dict):
+                    continue
+                if role_pref and p.get("role") != role_pref:
+                    continue
+                val = str(p.get("object_value") or "").strip()
+                hostname = str(p.get("hostname") or "").strip()
+                if not host and hostname:
+                    host = hostname
+                if not ip and val:
+                    ip = val
+                if p.get("role") == "offender" and val:
+                    ioc_items.append(val)
+        user = str(record.get("user") or "")
+        mitre_raw: list[str] = []
+        for key in ("mitre_techniques", "mitre_tactics"):
+            for entry in record.get(key) or []:
+                if isinstance(entry, dict) and entry.get("id"):
+                    mitre_raw.append(str(entry["id"]).strip())
+                elif isinstance(entry, str) and entry.strip():
+                    mitre_raw.append(entry.strip())
+        mitre = list(dict.fromkeys(mitre_raw))
+        iocs = list(dict.fromkeys(ioc_items))
 
     else:
         ext_id = record.get("external_id") or record.get("id") or record.get("incident_id") or record.get("alert_id")

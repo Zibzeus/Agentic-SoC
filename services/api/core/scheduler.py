@@ -16,8 +16,9 @@ from packages.shared.config import is_production
 from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.governance import append_ledger_entry
 from services.api.core.stix_taxii import sync_cisa_kev_feed, sync_taxii_feed
-from services.api.db.models import ScheduledJobModel, SourceModel, TaxiiFeedModel
+from services.api.db.models import IntegrationModel, ScheduledJobModel, TaxiiFeedModel
 from services.api.deps import set_tenant_rls
+from services.connectors.pull_adapters import PULL_ADAPTER_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,14 @@ DEFAULT_JOBS: tuple[dict[str, Any], ...] = (
         "interval_minutes": 1440,
         "enabled": True,
         "config": {"limit": 100},
+    },
+    {
+        "slug": "public_ti_sync",
+        "job_kind": "public_ti_sync",
+        "name": "Public TI Feeds (Feodo / CINS / Blocklist.de)",
+        "interval_minutes": 360,
+        "enabled": True,
+        "config": {"feeds": ["feodo", "cins"], "limit": 50},
     },
     {
         "slug": "sla_watchdog",
@@ -204,17 +213,49 @@ async def run_scheduled_job_now(
                 r = await sync_taxii_feed(session, tenant_id=tenant_id, feed_id=f.id, actor=actor)
                 total_new += int(r.get("ingested", 0))
             summary = f"Synced {len(feeds)} enabled TAXII feed(s), +{total_new} new IOC(s)."
+        elif row.job_kind == "public_ti_sync":
+            from services.api.core.enrichment import sync_public_ti_feed
+
+            cfg = dict(row.config_json or {})
+            feed_list = list(cfg.get("feeds") or ["feodo", "cins"])
+            lim = int(cfg.get("limit", 50))
+            added_total = 0
+            for fk in feed_list:
+                r = await sync_public_ti_feed(
+                    session, tenant_id=tenant_id, feed_kind=str(fk), actor=actor, limit=lim
+                )
+                added_total += int(r.get("ingested", 0))
+            summary = f"Synced {len(feed_list)} public TI feed(s) ({', '.join(map(str, feed_list))}): +{added_total} new IOC(s)."
         elif row.job_kind == "siem_poll":
-            sources = (
+            from services.api.core.integrations import pull_integration_alerts
+
+            int_rows = (
                 await session.execute(
-                    select(SourceModel).where(
-                        SourceModel.tenant_id == tenant_id,
-                        SourceModel.enabled.is_(True),
-                        SourceModel.kind == "generic_siem",
+                    select(IntegrationModel).where(
+                        IntegrationModel.tenant_id == tenant_id,
+                        IntegrationModel.enabled.is_(True),
                     )
                 )
             ).scalars().all()
-            summary = f"Found {len(sources)} enabled generic_siem source(s) (configure base_url to pull)."
+            targets = [i for i in int_rows if (i.base_id or i.id).lower() in PULL_ADAPTER_IDS]
+            if not targets:
+                summary = "No enabled pull integrations configured (add CrowdStrike, ExtraHop, Wazuh, Elastic, Splunk, or Graylog)."
+            else:
+                pulled_new = 0
+                errs: list[str] = []
+                for it in targets:
+                    try:
+                        pr = await pull_integration_alerts(
+                            session, tenant_id=tenant_id, integration_id=it.id, actor=actor, limit=50
+                        )
+                        pulled_new += int(pr.get("ingested", 0))
+                    except Exception as exc:
+                        errs.append(f"{it.id}: {str(exc)[:60]}")
+                summary = f"Polled {len(targets)} pull connector(s): +{pulled_new} new finding(s)." + (
+                    f" Errors: {'; '.join(errs)}" if errs else ""
+                )
+                if errs and pulled_new == 0:
+                    status_str = "error"
         else:
             status_str = "error"
             summary = f"Unknown job_kind '{row.job_kind}'."

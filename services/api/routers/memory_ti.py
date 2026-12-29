@@ -18,6 +18,11 @@ from packages.shared.schemas import (
     VerdictMemoryCreate,
     VerdictMemoryMatch,
 )
+from services.api.core.enrichment import (
+    enrich_ioc,
+    list_enrichment_history,
+    sync_public_ti_feed,
+)
 from services.api.core.memory import recall_verdicts, store_verdict_memory
 from services.api.core.stix_taxii import (
     create_taxii_feed,
@@ -255,3 +260,68 @@ async def api_sync_cisa_kev(
     if result.get("ingested", 0) > 0:
         await request.app.state.nats.publish_ui_event(actor.tenant_id, "ti.resweep", "cisa-kev")
     return result
+
+
+class PublicTiSyncRequest(BaseModel):
+    feed: str = "feodo"
+    limit: int = 50
+
+
+class IocEnrichRequest(BaseModel):
+    ioc_type: str = "ip"
+    value: str
+    force_refresh: bool = False
+
+
+@router.post("/threat-intel/feeds/public/sync")
+async def api_sync_public_ti_feed(
+    payload: PublicTiSyncRequest,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        result = await sync_public_ti_feed(
+            session,
+            tenant_id=actor.tenant_id,
+            feed_kind=payload.feed,
+            actor=actor.username,
+            limit=payload.limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Public TI sync failed: {exc}") from exc
+    if result.get("ingested", 0) > 0:
+        await request.app.state.nats.publish_ui_event(actor.tenant_id, "ti.resweep", payload.feed)
+    return result
+
+
+@router.post("/threat-intel/enrich")
+async def api_enrich_ioc(
+    payload: IocEnrichRequest,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await enrich_ioc(
+            session,
+            tenant_id=actor.tenant_id,
+            ioc_type=payload.ioc_type,
+            value=payload.value,
+            actor=actor.username,
+            force_refresh=payload.force_refresh,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/threat-intel/enrich/history")
+async def api_enrichment_history(
+    limit: int = Query(default=50, ge=1, le=200),
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    return await list_enrichment_history(session, tenant_id=actor.tenant_id, limit=limit)

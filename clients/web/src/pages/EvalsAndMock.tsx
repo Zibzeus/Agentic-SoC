@@ -5,6 +5,7 @@ import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiState
 export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [scenarios, setScenarios] = useState<EvalScenario[]>([])
   const [runs, setRuns] = useState<EvalRunItem[]>([])
+  const [mockEnabled, setMockEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
@@ -15,11 +16,14 @@ export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) =>
     setError('')
     Promise.all([
       apiFetch<EvalScenario[]>('/api/v1/evals/scenarios'),
-      apiFetch<EvalRunItem[]>('/api/v1/evals/runs')
+      apiFetch<EvalRunItem[]>('/api/v1/evals/runs'),
+      apiFetch<{ settings: Array<{ key: string; effective_value: unknown }> }>('/api/v1/settings').catch(() => null)
     ])
-      .then(([sc, rn]) => {
+      .then(([sc, rn, cfg]) => {
         setScenarios(sc)
         setRuns(rn)
+        const flag = cfg?.settings?.find((s) => s.key === 'enable_mock_siem_tools')?.effective_value
+        setMockEnabled(Boolean(flag))
       })
       .catch((err) => setError(formatError(err)))
       .finally(() => setLoading(false))
@@ -76,14 +80,16 @@ export default function EvalsAndMock({ onNotify }: { onNotify?: (msg: string) =>
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '10px' }}>
         <div>
-          <h1 className="vg-page-title">Agent Evals &amp; Mock SIEM Mode</h1>
+          <h1 className="vg-page-title">Agent Evals &amp; Ledger Replay</h1>
           <p className="vg-page-sub">
-            Replay the live SHA-256 ledger and test guardrails using deterministic &amp; air-gapped Ollama scenarios.
+            Replay the live SHA-256 ledger and audit real findings, SLA posture, and guardrails with zero mock data seeded by default.
           </p>
         </div>
-        <button type="button" disabled={busyId === 'seed'} onClick={seedMockFleet} className="vg-btn vg-btn-primary">
-          {busyId === 'seed' ? 'Seeding…' : 'Seed Mock SIEM Fleet'}
-        </button>
+        {mockEnabled && (
+          <button type="button" disabled={busyId === 'seed'} onClick={seedMockFleet} className="vg-btn vg-btn-primary">
+            {busyId === 'seed' ? 'Seeding…' : 'Seed Mock SIEM Fleet'}
+          </button>
+        )}
       </div>
 
       {error && <StatusBanner tone="error" message={error} onRetry={reload} />}

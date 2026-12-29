@@ -173,6 +173,16 @@ SETTING_SPECS: list[dict[str, Any]] = [
         "high_risk": False,
         "description": "Automatically groups critical/high findings sharing host or IP within a 60-minute window into a Case.",
     },
+    {
+        "key": "enable_mock_siem_tools",
+        "label": "Enable Mock SIEM Seed Tools",
+        "category": "Testing & Simulation",
+        "type": "bool",
+        "env_var": "ENABLE_MOCK_SIEM_TOOLS",
+        "default": False,
+        "high_risk": False,
+        "description": "When OFF (production default), Mock SIEM Fleet seeding is hidden and blocked with HTTP 403 so live databases stay clean.",
+    },
 ]
 
 SPEC_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SETTING_SPECS}

@@ -164,3 +164,92 @@ async def api_get_sla_summary(
     session: AsyncSession = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     return await get_sla_summary(session, tenant_id=actor.tenant_id)
+
+
+@router.get("/onboarding/checklist")
+async def api_get_onboarding_checklist(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    from sqlalchemy import func, select
+
+    from packages.shared.runtime_config import get_bool_setting
+    from services.api.db.models import (
+        AIProviderConfigModel,
+        IntegrationModel,
+        IOCModel,
+        NotificationChannelModel,
+    )
+    from services.connectors.pull_adapters import CONTAINMENT_ADAPTER_IDS, PULL_ADAPTER_IDS
+
+    tid = actor.tenant_id
+    ints = (
+        await session.execute(
+            select(IntegrationModel).where(IntegrationModel.tenant_id == tid, IntegrationModel.enabled.is_(True))
+        )
+    ).scalars().all()
+    pull_count = sum(1 for i in ints if (i.base_id or i.id).lower() in PULL_ADAPTER_IDS)
+    contain_count = sum(1 for i in ints if (i.base_id or i.id).lower() in CONTAINMENT_ADAPTER_IDS)
+    syslog_on = get_bool_setting("syslog_listener_enabled", "SYSLOG_LISTENER_ENABLED", True)
+    ioc_count = int(
+        (await session.execute(select(func.count(IOCModel.id)).where(IOCModel.tenant_id == tid))).scalar() or 0
+    )
+    ai_cfg = await session.get(AIProviderConfigModel, tid)
+    ai_ready = bool(ai_cfg and (ai_cfg.tier_models_json or ai_cfg.providers_json))
+    ch_count = int(
+        (
+            await session.execute(
+                select(func.count(NotificationChannelModel.id)).where(
+                    NotificationChannelModel.tenant_id == tid,
+                    NotificationChannelModel.enabled.is_(True),
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    dry_run = get_bool_setting("containment_dry_run", "CONTAINMENT_DRY_RUN", True)
+
+    items = [
+        {
+            "key": "telemetry",
+            "title": "Telemetry Source Connected",
+            "ok": pull_count > 0 or syslog_on,
+            "detail": f"{pull_count} pull connector(s) · Syslog :5514 {'ON' if syslog_on else 'OFF'}",
+            "tab": "sources",
+        },
+        {
+            "key": "threat_intel",
+            "title": "Live Threat Intel Populated",
+            "ok": ioc_count > 0,
+            "detail": f"{ioc_count} real IOC(s) loaded (CISA KEV / public feeds / TAXII)",
+            "tab": "learning",
+        },
+        {
+            "key": "ai_gateway",
+            "title": "AI Gateway (Bifrost) Ready",
+            "ok": ai_ready,
+            "detail": "Tier models & provider sync configured" if ai_ready else "Configure AI provider in Bifrost",
+            "tab": "ai",
+        },
+        {
+            "key": "alerting",
+            "title": "Outbound Alerting Channel",
+            "ok": ch_count > 0,
+            "detail": f"{ch_count} active channel(s)" if ch_count > 0 else "Add Telegram, Slack, Discord, Teams, or Webhook",
+            "tab": "alerts",
+        },
+        {
+            "key": "containment",
+            "title": "4-Eyes Containment Posture",
+            "ok": contain_count > 0,
+            "detail": f"{contain_count} connector(s) · Mode: {'DRY-RUN' if dry_run else 'LIVE'}",
+            "tab": "config",
+        },
+    ]
+    ready_count = sum(1 for item in items if item["ok"])
+    return {
+        "ready_count": ready_count,
+        "total_count": len(items),
+        "pct": round((ready_count / len(items)) * 100),
+        "items": items,
+    }

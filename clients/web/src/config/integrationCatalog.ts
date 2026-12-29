@@ -142,16 +142,19 @@ export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
   },
   {
     id: 'wazuh',
-    name: 'Wazuh Manager',
+    name: 'Wazuh Manager & Indexer',
     category: 'SIEM / Data Lake',
     transport: 'vendor_slice',
     license: 'Apache-2.0',
-    description: 'Read Wazuh manager rules, agents, and logtest via port 55000 API.',
+    description: 'Pull Wazuh alerts from Indexer (port 9200) or Manager API (port 55000) and dispatch Active Response containment.',
     proxy_supported: true,
     fields: [
-      { name: 'url', label: 'Wazuh API URL', type: 'url', required: true, placeholder: 'https://wazuh.internal:55000' },
-      { name: 'username', label: 'API Username', type: 'text', required: true },
-      { name: 'password', label: 'API Password', type: 'password', required: true }
+      { name: 'url', label: 'Wazuh Manager API URL', type: 'url', required: true, placeholder: 'https://wazuh.internal:55000' },
+      { name: 'indexer_url', label: 'Wazuh Indexer URL (optional, port 9200)', type: 'url', required: false, placeholder: 'https://wazuh.internal:9200' },
+      { name: 'index_pattern', label: 'Alert Index Pattern', type: 'text', default: 'wazuh-alerts-*' },
+      { name: 'username', label: 'API / Indexer Username', type: 'text', required: true },
+      { name: 'password', label: 'API / Indexer Password', type: 'password', required: true },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
     ]
   },
   {
@@ -210,8 +213,24 @@ export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
     ]
   },
   {
+    id: 'crowdstrike-api',
+    name: 'CrowdStrike Falcon (REST API + Containment)',
+    category: 'EDR / XDR',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Pull Falcon Alerts/Detections via OAuth2 REST API and dispatch 4-Eyes host containment (contain / lift_containment).',
+    docs_url: 'https://falcon.crowdstrike.com/documentation',
+    proxy_supported: true,
+    fields: [
+      { name: 'base_url', label: 'Falcon API Base URL', type: 'url', required: true, default: 'https://api.crowdstrike.com', placeholder: 'https://api.crowdstrike.com (or us-2 / eu-1)' },
+      { name: 'client_id', label: 'OAuth2 Client ID', type: 'password', required: true },
+      { name: 'client_secret', label: 'OAuth2 Client Secret', type: 'password', required: true },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
+    ]
+  },
+  {
     id: 'crowdstrike',
-    name: 'CrowdStrike Falcon',
+    name: 'CrowdStrike Falcon (MCP)',
     category: 'EDR / XDR',
     transport: 'stdio',
     license: 'Apache-2.0',
@@ -221,6 +240,89 @@ export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
       { name: 'args_csv', label: 'Args', type: 'text', default: 'falcon-mcp==0.19.0' },
       { name: 'client_id', label: 'Falcon Client ID', type: 'text', required: true },
       { name: 'client_secret', label: 'Falcon Client Secret', type: 'password', required: true }
+    ]
+  },
+  {
+    id: 'extrahop',
+    name: 'ExtraHop Reveal(x) NDR',
+    category: 'Network / NDR',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Pull real-time NDR detections, offender/victim participants, risk scores, and MITRE mappings from ExtraHop Reveal(x).',
+    proxy_supported: true,
+    fields: [
+      { name: 'base_url', label: 'ExtraHop Reveal(x) Base URL', type: 'url', required: true, placeholder: 'https://extrahop.internal (or Reveal(x) 360 URL)' },
+      { name: 'api_key', label: 'API Key (On-Prem)', type: 'password', required: false, placeholder: 'Optional if using OAuth2 below' },
+      { name: 'client_id', label: 'OAuth2 Client ID (360)', type: 'password', required: false },
+      { name: 'client_secret', label: 'OAuth2 Client Secret (360)', type: 'password', required: false },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
+    ]
+  },
+  {
+    id: 'graylog',
+    name: 'Graylog SIEM',
+    category: 'SIEM / Data Lake',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Pull log search results from Graylog REST API (/api/search/universal/relative).',
+    proxy_supported: true,
+    fields: [
+      { name: 'url', label: 'Graylog Base URL', type: 'url', required: true, placeholder: 'https://graylog.internal:9000' },
+      { name: 'api_token', label: 'API Token', type: 'password', required: false },
+      { name: 'username', label: 'Username (optional)', type: 'text', required: false },
+      { name: 'password', label: 'Password (optional)', type: 'password', required: false },
+      { name: 'query', label: 'Search Query', type: 'text', default: '*' },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
+    ]
+  },
+  {
+    id: 'firewall-webhook',
+    name: 'Firewall / SOAR Containment Webhook',
+    category: 'SOAR / Containment',
+    transport: 'vendor_slice',
+    license: 'AGPL-3.0',
+    description: 'Dispatch quorum-approved 4-Eyes containment actions (block_ip, isolate_host, disable_user) via HTTPS webhook with Idempotency-Key.',
+    fields: [
+      { name: 'base_url', label: 'Webhook Base URL', type: 'url', required: true, placeholder: 'https://soar.internal' },
+      { name: 'action_path', label: 'Action Path', type: 'text', default: '/api/v1/actions/contain' },
+      { name: 'api_token', label: 'Bearer Token', type: 'password', required: false },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
+    ]
+  },
+  {
+    id: 'abuseipdb',
+    name: 'AbuseIPDB',
+    category: 'Threat Intelligence',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Auto-enrich suspicious IPv4/IPv6 addresses with AbuseIPDB confidence scores and report counts.',
+    fields: [
+      { name: 'api_key', label: 'AbuseIPDB API Key', type: 'password', required: true },
+      { name: 'base_url', label: 'Base URL', type: 'url', default: 'https://api.abuseipdb.com/api/v2' }
+    ]
+  },
+  {
+    id: 'greynoise',
+    name: 'GreyNoise',
+    category: 'Threat Intelligence',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Classify internet scanners (malicious vs benign noise) via GreyNoise Community API.',
+    fields: [
+      { name: 'api_key', label: 'GreyNoise API Key', type: 'password', required: true },
+      { name: 'base_url', label: 'Base URL', type: 'url', default: 'https://api.greynoise.io/v3/community' }
+    ]
+  },
+  {
+    id: 'otx',
+    name: 'AlienVault OTX (BYOK)',
+    category: 'Threat Intelligence',
+    transport: 'vendor_slice',
+    license: 'Apache-2.0',
+    description: 'Enrich IP, domain, and file hashes against AlienVault OTX threat pulses.',
+    fields: [
+      { name: 'api_key', label: 'OTX API Key', type: 'password', required: true },
+      { name: 'base_url', label: 'Base URL', type: 'url', default: 'https://otx.alienvault.com/api/v1' }
     ]
   },
   {

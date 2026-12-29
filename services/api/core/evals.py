@@ -32,7 +32,7 @@ from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry, verify_ledger_chain
 from services.api.core.threat_intel import add_ioc
 from services.api.core.triage import classify_kill_chain, ingest_finding
-from services.api.db.models import DecisionLedgerModel, EvalRunModel
+from services.api.db.models import CaseModel, DecisionLedgerModel, EvalRunModel, FindingModel, IOCModel
 
 EVAL_SCENARIOS: list[EvalScenarioRead] = [
     EvalScenarioRead(
@@ -57,6 +57,12 @@ EVAL_SCENARIOS: list[EvalScenarioRead] = [
         id="ledger-replay-integrity",
         name="SHA-256 Decision Ledger Replay Integrity",
         description="Replays the tenant's live SHA-256 decision ledger and verifies tamper-evidence and WIB timestamps.",
+        airgapped_compatible=True,
+    ),
+    EvalScenarioRead(
+        id="real-ledger-and-findings-audit",
+        name="Real Data Readiness & Epistemic Audit",
+        description="Audits live findings, cases, SLA posture, and real Threat Intel IOC counts with zero mock data seeded.",
         airgapped_compatible=True,
     ),
 ]
@@ -174,6 +180,35 @@ async def run_eval_scenario(
                 name="replay_entries_have_actor",
                 passed=all(bool(e.actor) and bool(e.entry_hash) for e in entries),
                 detail=f"Verified {len(entries)} replayed ledger row(s).",
+            ),
+        ]
+    elif req.scenario_id == "real-ledger-and-findings-audit":
+        ver = await verify_ledger_chain(session, tenant_id=tenant_id)
+        f_rows = (
+            await session.execute(select(FindingModel).where(FindingModel.tenant_id == tenant_id))
+        ).scalars().all()
+        c_rows = (
+            await session.execute(select(CaseModel).where(CaseModel.tenant_id == tenant_id))
+        ).scalars().all()
+        i_rows = (
+            await session.execute(select(IOCModel).where(IOCModel.tenant_id == tenant_id))
+        ).scalars().all()
+        breached = sum(1 for c in c_rows if c.sla_breached)
+        assertions = [
+            EvalAssertionRead(
+                name="ledger_chain_valid",
+                passed=ver.valid,
+                detail=ver.message,
+            ),
+            EvalAssertionRead(
+                name="threat_intel_populated",
+                passed=len(i_rows) > 0,
+                detail=f"{len(i_rows)} real IOC(s) loaded in tenant watchlist.",
+            ),
+            EvalAssertionRead(
+                name="sla_and_telemetry_inventory",
+                passed=True,
+                detail=f"{len(f_rows)} finding(s), {len(c_rows)} case(s), {breached} SLA-breached.",
             ),
         ]
     else:

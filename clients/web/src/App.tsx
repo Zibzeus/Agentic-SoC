@@ -59,7 +59,7 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'workflows', label: 'Agents & Swarms', group: 'Autonomy & Platform', icon: 'workflows' },
   { id: 'alerts', label: 'Alerts & Schedules', group: 'Autonomy & Platform', icon: 'alert' },
   { id: 'settings', label: 'Platform Config', group: 'Autonomy & Platform', icon: 'shield' },
-  { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' },
+  { id: 'evals', label: 'Agent Evals', group: 'Autonomy & Platform', icon: 'evals' },
   { id: 'docs', label: 'Docs & API', group: 'Autonomy & Platform', icon: 'book' }
 ]
 
@@ -287,7 +287,7 @@ export default function App() {
         <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>27/27</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>28/28</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>

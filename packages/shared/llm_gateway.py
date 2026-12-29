@@ -6,6 +6,7 @@ import hashlib
 import logging
 import math
 import os
+import re
 from typing import Any
 
 import httpx
@@ -57,6 +58,28 @@ def select_model(tier: str, default: str | None = None) -> str:
         or default
         or os.getenv("BIFROST_DEFAULT_MODEL", "ollama/qwen2.5:7b")
     )
+
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def clean_reasoning_output(raw_text: str) -> tuple[str, str]:
+    """Strip <think>...</think> or stray leading reasoning ending in </think>; return (clean, reasoning)."""
+    text = (raw_text or "").strip()
+    if not text:
+        return "", ""
+    reasoning_parts: list[str] = []
+    for m in _THINK_BLOCK_RE.finditer(text):
+        reasoning_parts.append(m.group(0).replace("<think>", "").replace("</think>", "").strip())
+    cleaned = _THINK_BLOCK_RE.sub("", text).strip()
+    if "</think>" in cleaned:
+        before, after = cleaned.rsplit("</think>", 1)
+        reasoning_parts.append(before.replace("<think>", "").strip())
+        cleaned = after.strip()
+    reasoning = "\n".join(p for p in reasoning_parts if p).strip()
+    if not cleaned and reasoning:
+        return reasoning, reasoning
+    return cleaned, reasoning
 
 
 def estimate_tokens(text: str) -> int:
@@ -146,12 +169,16 @@ class BifrostClient:
                 resp.raise_for_status()
                 data = resp.json()
                 msg = data["choices"][0]["message"]
-                content = (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+                raw_content = (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+                content, reasoning = clean_reasoning_output(raw_content)
+                if not reasoning and msg.get("reasoning_content"):
+                    reasoning = str(msg["reasoning_content"]).strip()
                 raw_usage = data.get("usage") or {}
                 p_tok = int(raw_usage.get("prompt_tokens") or estimate_tokens(prompt_text))
                 c_tok = int(raw_usage.get("completion_tokens") or estimate_tokens(content))
                 return {
                     "content": content,
+                    "reasoning": reasoning,
                     "model": data.get("model", target_model),
                     "mode": "bifrost",
                     "usage": {
