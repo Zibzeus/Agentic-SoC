@@ -37,6 +37,8 @@ def validate_runtime_env(service: str) -> None:
             raise RuntimeError("DATABASE_URL must use postgresql+asyncpg:// in production.")
         if not os.getenv("NATS_URL", "").strip():
             raise RuntimeError("NATS_URL is required in production.")
+        if is_placeholder_secret(os.getenv("SECRETS_MASTER_KEY"), min_len=32):
+            raise RuntimeError("SECRETS_MASTER_KEY must be a strong non-placeholder secret in production.")
     elif service == "mcp-runner":
         if is_placeholder_secret(os.getenv("AGENT_INTERNAL_TOKEN")):
             raise RuntimeError("AGENT_INTERNAL_TOKEN must be a strong non-placeholder secret in production.")

@@ -20,10 +20,13 @@ from packages.shared.schemas import (
 )
 from services.api.core.integrations import (
     delete_integration,
+    discover_integration_tools,
     get_ai_provider_config,
     get_mcp_surface_info,
     import_mcp_json,
+    invoke_integration_tool,
     list_integrations,
+    rotate_tenant_secrets,
     save_ai_provider_config,
     save_integration,
     set_integration_enabled,
@@ -34,10 +37,16 @@ from services.api.deps import AuthContext, get_current_actor, get_tenant_db, req
 router = APIRouter(prefix="/api/v1", tags=["integrations-ai"])
 
 _WRITE_ROLES = [Depends(require_roles(Role.ADMIN.value, Role.TIER2_ANALYST.value))]
+_ADMIN_ONLY = [Depends(require_roles(Role.ADMIN.value))]
 
 
 class ToggleEnabledRequest(BaseModel):
     enabled: bool
+
+
+class IntegrationToolCallRequest(BaseModel):
+    tool: str
+    arguments: dict[str, Any] = {}
 
 
 @router.get("/integrations", response_model=list[IntegrationRead])
@@ -98,6 +107,52 @@ async def api_test_integration(
         return await test_integration(session, tenant_id=actor.tenant_id, integration_id=integration_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/integrations/{integration_id}/discover", dependencies=_WRITE_ROLES)
+async def api_discover_integration_tools(
+    integration_id: str,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await discover_integration_tools(
+            session, tenant_id=actor.tenant_id, integration_id=integration_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/integrations/{integration_id}/call", dependencies=_WRITE_ROLES)
+async def api_call_integration_tool(
+    integration_id: str,
+    req: IntegrationToolCallRequest,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    try:
+        return await invoke_integration_tool(
+            session,
+            tenant_id=actor.tenant_id,
+            integration_id=integration_id,
+            tool_name=req.tool,
+            arguments=req.arguments,
+            actor=actor.username,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/admin/secrets/rotate", dependencies=_ADMIN_ONLY)
+async def api_rotate_secrets(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    return await rotate_tenant_secrets(session, tenant_id=actor.tenant_id, actor=actor.username)
 
 
 @router.delete("/integrations/{integration_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_WRITE_ROLES)

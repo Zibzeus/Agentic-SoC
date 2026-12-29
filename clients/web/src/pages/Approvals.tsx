@@ -22,6 +22,11 @@ export default function Approvals({
     decision: 'approve' | 'reject'
     destructive: boolean
   } | null>(null)
+  const [pendingDispatch, setPendingDispatch] = useState<{
+    id: string
+    action: string
+    retry: boolean
+  } | null>(null)
 
   const reload = useCallback(() => {
     setLoading(true)
@@ -67,6 +72,22 @@ export default function Approvals({
         body: JSON.stringify({ decision, comment: `${decision}d via console` })
       })
       const note = `Approval ${updated.id}: status=${updated.status} (${updated.approvers.length}/${updated.required_approvals})`
+      setMsg(note)
+      onNotify?.(note)
+      reload()
+    } catch (err) {
+      setError(formatError(err))
+    }
+  }
+
+  const executeDispatch = async (id: string) => {
+    setError('')
+    try {
+      const updated = await apiFetch<ApprovalItem>(`/api/v1/approvals/${id}/dispatch`, {
+        method: 'POST'
+      })
+      const mode = updated.execution_result?.mode ? `${updated.execution_result.mode}` : 'done'
+      const note = `Dispatch ${updated.id}: status=${updated.status} (mode=${mode})`
       setMsg(note)
       onNotify?.(note)
       reload()
@@ -128,7 +149,7 @@ export default function Approvals({
                     {a.action_type}
                   </h2>
                   {a.destructive && <span className="vg-pill poor">DESTRUCTIVE · 4-EYES</span>}
-                  <span className={`vg-pill ${a.status === 'approved' ? 'good' : a.status === 'rejected' ? 'poor' : 'fair'}`}>
+                  <span className={`vg-pill ${a.status === 'approved' || a.status === 'executed' ? 'good' : a.status === 'rejected' || a.status === 'failed' ? 'poor' : 'fair'}`}>
                     {a.status}
                   </span>
                 </div>
@@ -165,6 +186,14 @@ export default function Approvals({
                 Requested by {a.requested_by} · connector: {a.target_connector} · {a.created_at_wib}
               </div>
 
+              {a.execution_result && (
+                <div className="vg-panel" style={{ marginTop: '10px', padding: '9px 12px', fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--tx1)' }}>
+                  mode={String(a.execution_result.mode ?? 'pending')} · key={String(a.execution_result.idempotency_key ?? a.id)}
+                  {a.execution_result.note ? ` · ${String(a.execution_result.note)}` : ''}
+                  {a.execution_result.error ? ` · error=${String(a.execution_result.error)}` : ''}
+                </div>
+              )}
+
               {a.status === 'pending' && (
                 <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
                   <button
@@ -180,6 +209,18 @@ export default function Approvals({
                     onClick={() => setPendingDecision({ id: a.id, action: a.action_type, decision: 'reject', destructive: a.destructive })}
                   >
                     Reject
+                  </button>
+                </div>
+              )}
+
+              {(a.status === 'approved' || a.status === 'failed') && (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    className="vg-btn vg-btn-primary"
+                    onClick={() => setPendingDispatch({ id: a.id, action: a.action_type, retry: a.status === 'failed' })}
+                  >
+                    {a.status === 'failed' ? 'Retry Dispatch' : 'Dispatch Now'}
                   </button>
                 </div>
               )}
@@ -202,6 +243,19 @@ export default function Approvals({
         onConfirm={() => {
           if (pendingDecision) void executeDecision(pendingDecision.id, pendingDecision.decision)
           setPendingDecision(null)
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingDispatch !== null}
+        title={`${pendingDispatch?.retry ? 'Retry dispatch' : 'Dispatch'} ${pendingDispatch?.action ?? 'action'}?`}
+        message="Uses idempotency key equal to the approval ID so the action runs at most once. Dry-run mode is enforced while CONTAINMENT_DRY_RUN=true."
+        confirmLabel={pendingDispatch?.retry ? 'Retry Dispatch' : 'Confirm Dispatch'}
+        destructive={!pendingDispatch?.retry}
+        onCancel={() => setPendingDispatch(null)}
+        onConfirm={() => {
+          if (pendingDispatch) void executeDispatch(pendingDispatch.id)
+          setPendingDispatch(null)
         }}
       />
     </div>

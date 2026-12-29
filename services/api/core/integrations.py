@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.crypto import active_key_id, decrypt_secret, encrypt_secret, needs_rotation
 from packages.shared.schemas import (
     AIProviderConfigRead,
     AIProviderSaveRequest,
@@ -28,7 +29,13 @@ from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry
 from services.api.db.models import AIProviderConfigModel, IntegrationModel
-from services.mcp_runner.main import _assert_egress_allowed
+from services.mcp_runner.main import (
+    RemoteMcpRequest,
+    StdioMcpRequest,
+    _assert_egress_allowed,
+    execute_remote_mcp,
+    execute_stdio_mcp,
+)
 
 SECRET_FIELD_HINTS = (
     "token",
@@ -53,6 +60,9 @@ def is_secret_field(field_name: str) -> bool:
 def _split_config_and_secrets(
     incoming: dict[str, Any],
     existing_secrets: dict[str, Any] | None = None,
+    *,
+    tenant_id: str,
+    record_id: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     public_cfg: dict[str, Any] = {}
     secrets = dict(existing_secrets or {})
@@ -60,10 +70,28 @@ def _split_config_and_secrets(
         if is_secret_field(key):
             # Blank password field keeps the already stored secret (Vigil 1:1 UX).
             if val is not None and str(val).strip() != "":
-                secrets[key] = str(val)
+                secrets[key] = encrypt_secret(
+                    str(val),
+                    tenant_id=tenant_id,
+                    record_id=record_id,
+                    field_name=key,
+                )
         else:
             public_cfg[key] = val
     return public_cfg, secrets
+
+
+def _decrypt_integration_secrets(row: IntegrationModel) -> dict[str, str]:
+    decrypted: dict[str, str] = {}
+    for key, val in (row.secrets_json or {}).items():
+        if val:
+            decrypted[key] = decrypt_secret(
+                str(val),
+                tenant_id=row.tenant_id,
+                record_id=row.id,
+                field_name=key,
+            )
+    return decrypted
 
 
 def _to_read(row: IntegrationModel) -> IntegrationRead:
@@ -108,7 +136,12 @@ async def save_integration(
 
     row = await session.get(IntegrationModel, (tenant_id, integration_id))
     existing_secrets = dict(row.secrets_json or {}) if row else {}
-    public_cfg, new_secrets = _split_config_and_secrets(payload.config, existing_secrets)
+    public_cfg, new_secrets = _split_config_and_secrets(
+        payload.config,
+        existing_secrets,
+        tenant_id=tenant_id,
+        record_id=integration_id,
+    )
     now = utc_now()
 
     if row:
@@ -238,7 +271,7 @@ async def test_integration(
         raise LookupError(f"Integration '{integration_id}' not found.")
 
     cfg = dict(row.config_json or {})
-    secrets = dict(row.secrets_json or {})
+    secrets = _decrypt_integration_secrets(row)
     url = str(cfg.get("url") or cfg.get("base_url") or cfg.get("server_url") or "").strip()
     now = utc_now()
     latency_ms: int | None = None
@@ -444,10 +477,20 @@ async def save_ai_provider_config(
     for pname, pcfg in payload.providers.items():
         prev = existing_providers.get(pname) or {}
         incoming_key = str(pcfg.get("api_key") or "").strip()
+        stored_key = (
+            encrypt_secret(
+                incoming_key,
+                tenant_id=tenant_id,
+                record_id=f"ai:{pname}",
+                field_name="api_key",
+            )
+            if incoming_key
+            else prev.get("api_key", "")
+        )
         merged[pname] = {
             "enabled": bool(pcfg.get("enabled", prev.get("enabled", False))),
             "base_url": str(pcfg.get("base_url", prev.get("base_url", ""))),
-            "api_key": incoming_key if incoming_key else prev.get("api_key", ""),
+            "api_key": stored_key,
         }
 
     now = utc_now()
@@ -481,3 +524,206 @@ async def save_ai_provider_config(
     )
     await session.commit()
     return await get_ai_provider_config(session, tenant_id=tenant_id)
+
+
+async def _call_runner_endpoint(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    runner_url = (os.getenv("MCP_RUNNER_URL") or "").strip().rstrip("/")
+    headers = {"Content-Type": "application/json"}
+    if os.getenv("AGENT_INTERNAL_TOKEN"):
+        headers["X-Agent-Internal-Token"] = os.getenv("AGENT_INTERNAL_TOKEN", "")
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as client:
+        resp = await client.post(f"{runner_url}{path}", json=payload, headers=headers)
+    if resp.status_code >= 400:
+        detail = resp.text
+        if "application/json" in resp.headers.get("content-type", "").lower():
+            body = resp.json()
+            if isinstance(body, dict) and body.get("detail"):
+                detail = str(body["detail"])
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+def _extract_bearer_token(secrets: dict[str, str]) -> str | None:
+    return (
+        secrets.get("api_token")
+        or secrets.get("token")
+        or secrets.get("api_key")
+        or secrets.get("bearer_token")
+        or None
+    )
+
+
+def _build_mcp_request_payload(
+    row: IntegrationModel,
+    *,
+    tool: str | None = None,
+    arguments: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    cfg = dict(row.config_json or {})
+    secrets = _decrypt_integration_secrets(row)
+    if row.transport == "stdio":
+        command = str(cfg.get("command") or "").strip()
+        if not command:
+            raise ValueError("Missing command for stdio MCP integration.")
+        args = [str(a) for a in (cfg.get("args") or [])]
+        env = {k.upper(): v for k, v in secrets.items()}
+        payload: dict[str, Any] = {"server_id": row.id, "command": command, "args": args, "env": env}
+        if tool:
+            payload["tool"] = tool
+            payload["arguments"] = arguments or {}
+        return "stdio", payload
+
+    url = str(cfg.get("url") or cfg.get("base_url") or cfg.get("server_url") or "").strip()
+    if not url:
+        raise ValueError("Integration endpoint URL is required for MCP tool execution.")
+    payload = {"server_id": row.id, "url": url, "bearer_token": _extract_bearer_token(secrets)}
+    if tool:
+        payload["tool"] = tool
+        payload["arguments"] = arguments or {}
+    return "http", payload
+
+
+async def discover_integration_tools(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+) -> dict[str, Any]:
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+    if not row.enabled:
+        raise ValueError(f"Integration '{integration_id}' is disabled.")
+
+    transport, payload = _build_mcp_request_payload(row)
+    if (os.getenv("MCP_RUNNER_URL") or "").strip():
+        path = "/stdio/discover" if transport == "stdio" else "/remote/discover"
+        return await _call_runner_endpoint(path, payload)
+    if transport == "stdio":
+        return await execute_stdio_mcp(StdioMcpRequest(**payload), method="tools/list")
+    return await execute_remote_mcp(RemoteMcpRequest(**payload), method="tools/list")
+
+
+async def invoke_integration_tool(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    integration_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    row = await session.get(IntegrationModel, (tenant_id, integration_id))
+    if row is None:
+        raise LookupError(f"Integration '{integration_id}' not found.")
+    if not row.enabled:
+        raise ValueError(f"Integration '{integration_id}' is disabled.")
+
+    transport, payload = _build_mcp_request_payload(row, tool=tool_name, arguments=arguments)
+    success = False
+    try:
+        if (os.getenv("MCP_RUNNER_URL") or "").strip():
+            path = "/stdio/call" if transport == "stdio" else "/remote/call"
+            result = await _call_runner_endpoint(path, payload)
+        elif transport == "stdio":
+            result = await execute_stdio_mcp(StdioMcpRequest(**payload), method="tools/call")
+        else:
+            result = await execute_remote_mcp(RemoteMcpRequest(**payload), method="tools/call")
+        success = True
+        return result
+    finally:
+        await append_ledger_entry(
+            session,
+            tenant_id=tenant_id,
+            event_type="mcp.tool_called",
+            actor=actor,
+            payload={
+                "integration_id": integration_id,
+                "transport": transport,
+                "tool": tool_name,
+                "success": success,
+            },
+        )
+        await session.commit()
+
+
+async def rotate_tenant_secrets(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    actor: str,
+) -> dict[str, Any]:
+    """Re-encrypt legacy plaintext or old-key secrets in this tenant using the active AES-256-GCM key."""
+    kid = active_key_id()
+    rotated_integrations = 0
+    rotated_providers = 0
+
+    int_rows = (
+        await session.execute(select(IntegrationModel).where(IntegrationModel.tenant_id == tenant_id))
+    ).scalars().all()
+    for row in int_rows:
+        updated = dict(row.secrets_json or {})
+        changed = False
+        for field_name, val in list(updated.items()):
+            if val and needs_rotation(str(val)):
+                plain = decrypt_secret(
+                    str(val),
+                    tenant_id=tenant_id,
+                    record_id=row.id,
+                    field_name=field_name,
+                )
+                updated[field_name] = encrypt_secret(
+                    plain,
+                    tenant_id=tenant_id,
+                    record_id=row.id,
+                    field_name=field_name,
+                )
+                changed = True
+                rotated_integrations += 1
+        if changed:
+            row.secrets_json = updated
+            row.updated_at = utc_now()
+
+    ai_row = await session.get(AIProviderConfigModel, tenant_id)
+    if ai_row is not None:
+        providers = dict(ai_row.providers_json or {})
+        ai_changed = False
+        for pname, pcfg in list(providers.items()):
+            if not isinstance(pcfg, dict):
+                continue
+            val = str(pcfg.get("api_key") or "")
+            if val and needs_rotation(val):
+                plain = decrypt_secret(val, tenant_id=tenant_id, record_id=f"ai:{pname}", field_name="api_key")
+                providers[pname] = {
+                    **pcfg,
+                    "api_key": encrypt_secret(
+                        plain,
+                        tenant_id=tenant_id,
+                        record_id=f"ai:{pname}",
+                        field_name="api_key",
+                    ),
+                }
+                ai_changed = True
+                rotated_providers += 1
+        if ai_changed:
+            ai_row.providers_json = providers
+            ai_row.updated_by = actor
+            ai_row.updated_at = utc_now()
+
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type="secrets.rotated",
+        actor=actor,
+        payload={
+            "active_key_id": kid,
+            "rotated_integration_fields": rotated_integrations,
+            "rotated_ai_provider_keys": rotated_providers,
+        },
+    )
+    await session.commit()
+    return {
+        "active_key_id": kid,
+        "rotated_integration_fields": rotated_integrations,
+        "rotated_ai_provider_keys": rotated_providers,
+    }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from typing import Any
 
@@ -369,10 +370,11 @@ async def decide_approval(
             row.status = ApprovalStatus.APPROVED.value
             row.executed_at = utc_now()
             row.execution_result_json = {
-                "dispatch": "ready_for_connector",
+                "dispatch": "ready_for_dispatch",
+                "idempotency_key": row.id,
                 "target_connector": row.target_connector,
                 "action_type": row.action_type,
-                "note": "Queued for safe connector dispatch after full HITL/4-Eyes approval.",
+                "note": "Quorum met. Ready for safe idempotent containment dispatch.",
             }
             event_type = "approval.approved_final"
         else:
@@ -392,6 +394,102 @@ async def decide_approval(
             "required_approvals": row.required_approvals,
             "status": row.status,
             "comment": decision_req.comment,
+        },
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _to_approval_read(row)
+
+
+async def dispatch_approved_action(
+    session: AsyncSession,
+    *,
+    approval_id: str,
+    tenant_id: str,
+    actor: str,
+) -> ApprovalRead:
+    """Idempotently dispatch a quorum-approved containment action (dry-run by default)."""
+    row = await session.get(ApprovalModel, approval_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise LookupError(f"Approval '{approval_id}' not found")
+    if row.status == ApprovalStatus.EXECUTED.value:
+        return _to_approval_read(row)
+    approvers = list(row.approvers_json or [])
+    if row.status not in {ApprovalStatus.APPROVED.value, ApprovalStatus.FAILED.value} or len(approvers) < row.required_approvals:
+        raise ApprovalPolicyError(
+            f"Approval '{approval_id}' cannot be dispatched: status={row.status}, "
+            f"approvers={len(approvers)}/{row.required_approvals}."
+        )
+
+    dry_run = os.getenv("CONTAINMENT_DRY_RUN", "true").strip().lower() in {"1", "true", "yes"}
+    base_url = os.getenv("RASTROSOC_BASE_URL", "").strip()
+    now = utc_now()
+
+    if dry_run or not base_url:
+        row.status = ApprovalStatus.EXECUTED.value
+        row.executed_at = now
+        row.execution_result_json = {
+            "mode": "dry_run",
+            "idempotency_key": row.id,
+            "target_connector": row.target_connector,
+            "action_type": row.action_type,
+            "parameters": row.parameters_json or {},
+            "dispatched_by": actor,
+            "note": (
+                "Safe dry-run completed (CONTAINMENT_DRY_RUN=true or connector base_url unset)."
+            ),
+        }
+        event_type = "approval.dispatched"
+    else:
+        from services.connectors.rastrosoc import RastroSocConnector
+        from services.mcp_runner.main import _assert_egress_allowed
+
+        try:
+            _assert_egress_allowed(base_url)
+            conn = RastroSocConnector(
+                base_url=base_url,
+                api_token=os.getenv("RASTROSOC_API_TOKEN") or None,
+            )
+            result = await conn.execute_approved_action(
+                row.action_type,
+                row.parameters_json or {},
+                idempotency_key=row.id,
+            )
+            row.status = ApprovalStatus.EXECUTED.value
+            row.executed_at = now
+            row.execution_result_json = {
+                "mode": "live",
+                "idempotency_key": row.id,
+                "target_connector": row.target_connector,
+                "action_type": row.action_type,
+                "dispatched_by": actor,
+                "response": result,
+            }
+            event_type = "approval.dispatched"
+        except Exception as exc:
+            row.status = ApprovalStatus.FAILED.value
+            row.execution_result_json = {
+                "mode": "live",
+                "idempotency_key": row.id,
+                "target_connector": row.target_connector,
+                "action_type": row.action_type,
+                "dispatched_by": actor,
+                "error": str(getattr(exc, "detail", exc)),
+            }
+            event_type = "approval.dispatch_failed"
+
+    await append_ledger_entry(
+        session,
+        tenant_id=tenant_id,
+        event_type=event_type,
+        actor=actor,
+        case_id=row.case_id,
+        run_id=row.run_id,
+        payload={
+            "approval_id": row.id,
+            "idempotency_key": row.id,
+            "status": row.status,
+            "mode": row.execution_result_json.get("mode"),
         },
     )
     await session.commit()

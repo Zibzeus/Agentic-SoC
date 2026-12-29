@@ -17,6 +17,7 @@ from services.api.core.governance import (
     ApprovalPolicyError,
     create_approval_request,
     decide_approval,
+    dispatch_approved_action,
     list_approvals,
     list_ledger_entries,
     verify_ledger_chain,
@@ -83,6 +84,33 @@ async def api_decide_approval(
             actor=actor.username,
             actor_role=actor.role,
             actor_id=actor.user_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ApprovalPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "approval.updated", updated.id)
+    return updated
+
+
+@router.post("/approvals/{approval_id}/dispatch", response_model=ApprovalRead)
+async def api_dispatch_approval(
+    approval_id: str,
+    request: Request,
+    actor: AuthContext = Depends(require_roles(*APPROVER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> ApprovalRead:
+    if actor.actor_type != "human":
+        raise HTTPException(
+            status_code=403,
+            detail="Automated agents cannot dispatch containment actions.",
+        )
+    try:
+        updated = await dispatch_approved_action(
+            session,
+            approval_id=approval_id,
+            tenant_id=actor.tenant_id,
+            actor=actor.username,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

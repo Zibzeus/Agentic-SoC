@@ -1,12 +1,14 @@
-"""Supervised outbound MCP Runner enforcing internal auth, anti-SSRF egress allowlist, and native slices."""
+"""Supervised outbound MCP Runner with internal auth, anti-SSRF, circuit breaker, and stdio sandbox."""
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import json
 import os
 import socket
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from packages.shared.config import is_production, validate_runtime_env
 from packages.shared.definitions import wrap_untrusted_tool_result
@@ -24,7 +26,6 @@ from services.connectors.rastrosoc import RastroSocConnector
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MCP_CONFIG_PATH = REPO_ROOT / "mcp-config.json"
 
-# Always blocked regardless of allowlist (cloud metadata, unspecified, link-local)
 _ALWAYS_BLOCKED_NETWORKS = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("0.0.0.0/8"),
@@ -33,6 +34,54 @@ _ALWAYS_BLOCKED_NETWORKS = (
     ipaddress.ip_network("fd00:ec2::254/128"),
     ipaddress.ip_network("224.0.0.0/4"),
 )
+_FORBIDDEN_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "fish", "csh", "cmd", "cmd.exe", "powershell", "pwsh"})
+_FORBIDDEN_ENV_EXACT = frozenset(
+    {
+        "DATABASE_URL",
+        "JWT_SECRET_KEY",
+        "AGENT_INTERNAL_TOKEN",
+        "SECRETS_MASTER_KEY",
+        "SECRETS_PREVIOUS_KEYS",
+        "BOOTSTRAP_SETUP_CODE",
+    }
+)
+_MAX_STDIO_OUTPUT_BYTES = 262144
+_STDIO_TIMEOUT_SECONDS = 15.0
+
+
+class CircuitBreaker:
+    """Simple per-target failure breaker to avoid hammering unreachable MCP servers."""
+
+    def __init__(self, threshold: int = 3, cooldown_seconds: float = 30.0) -> None:
+        self.threshold = threshold
+        self.cooldown_seconds = cooldown_seconds
+        self._failures: dict[str, int] = {}
+        self._open_until: dict[str, float] = {}
+
+    def assert_closed(self, key: str) -> None:
+        until = self._open_until.get(key, 0.0)
+        if time.monotonic() < until:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Circuit breaker open for MCP target '{key}'. Retry after cooldown.",
+            )
+
+    def record_success(self, key: str) -> None:
+        self._failures.pop(key, None)
+        self._open_until.pop(key, None)
+
+    def record_failure(self, key: str) -> None:
+        count = self._failures.get(key, 0) + 1
+        self._failures[key] = count
+        if count >= self.threshold:
+            self._open_until[key] = time.monotonic() + self.cooldown_seconds
+
+    def reset(self) -> None:
+        self._failures.clear()
+        self._open_until.clear()
+
+
+breaker = CircuitBreaker()
 
 
 def _allowed_hosts() -> set[str]:
@@ -71,7 +120,6 @@ def _assert_egress_allowed(url: str) -> None:
             detail=f"MCP egress blocked for host '{host}'. Add to MCP_ALLOWED_HOSTS to permit.",
         )
 
-    # Check literal IPs and DNS-resolved addresses against metadata/dangerous ranges
     try:
         ip_obj = ipaddress.ip_address(host)
         if _is_always_blocked_ip(ip_obj):
@@ -92,6 +140,46 @@ def _assert_egress_allowed(url: str) -> None:
                     status_code=403,
                     detail=f"MCP egress blocked: '{host}' resolves to forbidden address '{addr}'.",
                 ) from None
+
+
+def _assert_stdio_allowed(command: str) -> str:
+    enabled = os.getenv("MCP_STDIO_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+    if not enabled:
+        raise HTTPException(
+            status_code=403,
+            detail="Stdio MCP execution is disabled (set MCP_STDIO_ENABLED=true to enable sandboxed stdio).",
+        )
+    cmd = command.strip()
+    if not cmd or "/" in cmd or "\\" in cmd:
+        raise HTTPException(status_code=403, detail="Stdio command must be a bare allowlisted executable name.")
+    low = cmd.lower()
+    if low in _FORBIDDEN_SHELLS:
+        raise HTTPException(status_code=403, detail=f"Shell executable '{cmd}' is forbidden in stdio sandbox.")
+    allowed = {
+        item.strip().lower()
+        for item in os.getenv("MCP_STDIO_ALLOWED_COMMANDS", "python3,uvx").split(",")
+        if item.strip()
+    }
+    if low not in allowed:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Stdio command '{cmd}' is not in MCP_STDIO_ALLOWED_COMMANDS.",
+        )
+    return cmd
+
+
+def _scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {
+        "PATH": os.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": "/tmp",
+        "LANG": "C.UTF-8",
+    }
+    for key, val in (extra or {}).items():
+        up = key.upper()
+        if up in _FORBIDDEN_ENV_EXACT or up.startswith("POSTGRES_"):
+            continue
+        env[key] = str(val)
+    return env
 
 
 def require_internal_auth(
@@ -118,20 +206,158 @@ class ToolCallRequest(BaseModel):
     arguments: dict[str, Any] = {}
 
 
+class RemoteMcpRequest(BaseModel):
+    server_id: str
+    url: str
+    bearer_token: str | None = None
+    tool: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float = Field(default=10.0, ge=1.0, le=15.0)
+
+
+class StdioMcpRequest(BaseModel):
+    server_id: str
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    tool: str | None = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float = Field(default=_STDIO_TIMEOUT_SECONDS, ge=1.0, le=_STDIO_TIMEOUT_SECONDS)
+
+
+async def execute_remote_mcp(req: RemoteMcpRequest, *, method: str) -> dict[str, Any]:
+    _assert_egress_allowed(req.url)
+    target_key = f"http:{req.server_id}"
+    breaker.assert_closed(target_key)
+
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if req.bearer_token:
+        headers["Authorization"] = f"Bearer {req.bearer_token}"
+
+    params: dict[str, Any] = {}
+    if method == "tools/call":
+        if not req.tool:
+            raise HTTPException(status_code=400, detail="tool is required for tools/call.")
+        params = {"name": req.tool, "arguments": req.arguments}
+
+    rpc_body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    try:
+        async with httpx.AsyncClient(timeout=req.timeout_seconds, follow_redirects=False) as client:
+            resp = await client.post(req.url, json=rpc_body, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        breaker.record_failure(target_key)
+        raise HTTPException(status_code=502, detail=f"Remote MCP error: {exc}") from exc
+
+    breaker.record_success(target_key)
+    if data.get("error"):
+        raise HTTPException(status_code=502, detail=f"Remote MCP JSON-RPC error: {data['error']}")
+    result = data.get("result") or {}
+    if method == "tools/list":
+        return {"server": req.server_id, "transport": "http", "tools": result.get("tools") or []}
+    raw_text = json.dumps(result, default=str)
+    return {
+        "server": req.server_id,
+        "transport": "http",
+        "tool": req.tool,
+        "result": result,
+        "wrapped": wrap_untrusted_tool_result(req.server_id, req.tool or "unknown", raw_text),
+    }
+
+
+async def _read_json_line(stream: asyncio.StreamReader, timeout: float) -> dict[str, Any]:
+    raw = await asyncio.wait_for(stream.readline(), timeout=timeout)
+    if not raw:
+        raise HTTPException(status_code=502, detail="Stdio MCP process closed stdout before responding.")
+    if len(raw) > _MAX_STDIO_OUTPUT_BYTES:
+        raise HTTPException(status_code=502, detail="Stdio MCP response exceeded maximum allowed size.")
+    return json.loads(raw.decode("utf-8"))
+
+
+async def execute_stdio_mcp(req: StdioMcpRequest, *, method: str) -> dict[str, Any]:
+    cmd = _assert_stdio_allowed(req.command)
+    if method == "tools/call" and not req.tool:
+        raise HTTPException(status_code=400, detail="tool is required for tools/call.")
+
+    target_key = f"stdio:{req.server_id}"
+    breaker.assert_closed(target_key)
+    proc: asyncio.subprocess.Process | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            cmd,
+            *req.args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=_scrubbed_env(req.env),
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+
+        init_msg = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "agentic-soc", "version": "0.2.0"}},
+        }
+        proc.stdin.write((json.dumps(init_msg) + "\n").encode("utf-8"))
+        await proc.stdin.drain()
+        await _read_json_line(proc.stdout, req.timeout_seconds)
+
+        params = {"name": req.tool, "arguments": req.arguments} if method == "tools/call" else {}
+        rpc_msg = {"jsonrpc": "2.0", "id": 2, "method": method, "params": params}
+        proc.stdin.write((json.dumps(rpc_msg) + "\n").encode("utf-8"))
+        await proc.stdin.drain()
+        response = await _read_json_line(proc.stdout, req.timeout_seconds)
+    except HTTPException:
+        breaker.record_failure(target_key)
+        raise
+    except (TimeoutError, OSError, ValueError) as exc:
+        breaker.record_failure(target_key)
+        raise HTTPException(status_code=504 if isinstance(exc, TimeoutError) else 502, detail=f"Stdio MCP error: {exc}") from exc
+    finally:
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+    breaker.record_success(target_key)
+    if response.get("error"):
+        raise HTTPException(status_code=502, detail=f"Stdio MCP JSON-RPC error: {response['error']}")
+    result = response.get("result") or {}
+    if method == "tools/list":
+        return {"server": req.server_id, "transport": "stdio", "tools": result.get("tools") or []}
+    raw_text = json.dumps(result, default=str)
+    return {
+        "server": req.server_id,
+        "transport": "stdio",
+        "tool": req.tool,
+        "result": result,
+        "wrapped": wrap_untrusted_tool_result(req.server_id, req.tool or "unknown", raw_text),
+    }
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     validate_runtime_env("mcp-runner")
     yield
 
 
-app = FastAPI(title="Agentic-Soc Supervised MCP Runner", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Agentic-Soc Supervised MCP Runner", version="0.2.0", lifespan=lifespan)
 
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
     catalog = load_catalog().get("mcpServers", {})
     enabled = [k for k, v in catalog.items() if v.get("enabled")]
-    return {"ok": True, "service": "mcp-runner", "enabled_servers": enabled, "total_servers": len(catalog)}
+    return {
+        "ok": True,
+        "service": "mcp-runner",
+        "enabled_servers": enabled,
+        "total_servers": len(catalog),
+        "stdio_enabled": os.getenv("MCP_STDIO_ENABLED", "false").lower() in {"1", "true", "yes"},
+    }
 
 
 @app.get("/tools", dependencies=[Depends(require_internal_auth)])
@@ -144,6 +370,26 @@ async def list_tools() -> dict[str, Any]:
         for t in cfg.get("tools", []):
             tools.append({"server": server_id, "tool": t, "kind": cfg.get("kind", "vendor_slice")})
     return {"servers": catalog, "tools": tools}
+
+
+@app.post("/remote/discover", dependencies=[Depends(require_internal_auth)])
+async def remote_discover(req: RemoteMcpRequest) -> dict[str, Any]:
+    return await execute_remote_mcp(req, method="tools/list")
+
+
+@app.post("/remote/call", dependencies=[Depends(require_internal_auth)])
+async def remote_call(req: RemoteMcpRequest) -> dict[str, Any]:
+    return await execute_remote_mcp(req, method="tools/call")
+
+
+@app.post("/stdio/discover", dependencies=[Depends(require_internal_auth)])
+async def stdio_discover(req: StdioMcpRequest) -> dict[str, Any]:
+    return await execute_stdio_mcp(req, method="tools/list")
+
+
+@app.post("/stdio/call", dependencies=[Depends(require_internal_auth)])
+async def stdio_call(req: StdioMcpRequest) -> dict[str, Any]:
+    return await execute_stdio_mcp(req, method="tools/call")
 
 
 @app.post("/call", dependencies=[Depends(require_internal_auth)])
