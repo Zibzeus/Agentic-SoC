@@ -17,6 +17,7 @@ import EvalsAndMock from './pages/EvalsAndMock'
 import AiModels from './pages/AiModels'
 import SecurityAndIdentity from './pages/SecurityAndIdentity'
 import PlatformConfig from './pages/PlatformConfig'
+import DocsAndApi from './pages/DocsAndApi'
 
 export type Tab =
   | 'mission'
@@ -31,6 +32,7 @@ export type Tab =
   | 'learning'
   | 'workflows'
   | 'evals'
+  | 'docs'
 
 interface NavItemDef {
   id: Tab
@@ -51,7 +53,8 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'security', label: 'Security & Identity', group: 'Autonomy & Platform', icon: 'lock' },
   { id: 'workflows', label: 'Agents & Swarms', group: 'Autonomy & Platform', icon: 'workflows' },
   { id: 'settings', label: 'Platform Config', group: 'Autonomy & Platform', icon: 'shield' },
-  { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' }
+  { id: 'evals', label: 'Evals & Mock SIEM', group: 'Autonomy & Platform', icon: 'evals' },
+  { id: 'docs', label: 'Docs & API', group: 'Autonomy & Platform', icon: 'book' }
 ]
 
 const GROUPS: NavItemDef['group'][] = ['Operations', 'Hunt & Intel', 'Autonomy & Platform']
@@ -278,7 +281,7 @@ export default function App() {
         <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>16/16</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>23/23</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>
@@ -376,6 +379,7 @@ export default function App() {
             {tab === 'workflows' && <WorkflowsAndAgents refreshKey={refreshKey} onNotify={notify} />}
             {tab === 'settings' && <PlatformConfig onNotify={notify} />}
             {tab === 'evals' && <EvalsAndMock onNotify={notify} />}
+            {tab === 'docs' && <DocsAndApi />}
           </div>
         </main>
       </div>

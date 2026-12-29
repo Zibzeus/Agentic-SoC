@@ -421,7 +421,38 @@ def get_mcp_surface_info() -> dict[str, Any]:
     }
 
 
+def _default_ai_providers() -> dict[str, dict[str, Any]]:
+    return {
+        "ollama": {
+            "enabled": True,
+            "base_url": os.getenv("OLLAMA_URL", "http://host.docker.internal:11434"),
+            "api_key_set": False,
+        },
+        "openai_compatible": {
+            "enabled": False,
+            "base_url": os.getenv("OPENAI_COMPATIBLE_URL", "http://host.docker.internal:20128/v1"),
+            "api_key_set": bool(os.getenv("OPENAI_COMPATIBLE_API_KEY")),
+        },
+        "openai": {
+            "enabled": False,
+            "base_url": "https://api.openai.com/v1",
+            "api_key_set": bool(os.getenv("OPENAI_API_KEY")),
+        },
+        "anthropic": {
+            "enabled": False,
+            "base_url": "https://api.anthropic.com",
+            "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY")),
+        },
+        "gemini": {
+            "enabled": False,
+            "base_url": "https://generativelanguage.googleapis.com",
+            "api_key_set": bool(os.getenv("GEMINI_API_KEY")),
+        },
+    }
+
+
 async def get_ai_provider_config(session: AsyncSession, *, tenant_id: str) -> AIProviderConfigRead:
+    defaults = _default_ai_providers()
     row = await session.get(AIProviderConfigModel, tenant_id)
     if row is None:
         return AIProviderConfigRead(
@@ -434,18 +465,15 @@ async def get_ai_provider_config(session: AsyncSession, *, tenant_id: str) -> AI
                 "hunt": "ollama/qwen2.5:7b",
                 "chat": "ollama/qwen2.5:7b",
             },
-            providers={
-                "ollama": {"enabled": True, "base_url": os.getenv("OLLAMA_URL", "http://host.docker.internal:11434"), "api_key_set": False},
-                "openai": {"enabled": False, "base_url": "https://api.openai.com/v1", "api_key_set": bool(os.getenv("OPENAI_API_KEY"))},
-                "anthropic": {"enabled": False, "base_url": "https://api.anthropic.com", "api_key_set": bool(os.getenv("ANTHROPIC_API_KEY"))},
-                "gemini": {"enabled": False, "base_url": "https://generativelanguage.googleapis.com", "api_key_set": bool(os.getenv("GEMINI_API_KEY"))},
-            },
+            providers=defaults,
             updated_by="env-defaults",
             updated_at_wib=NOT_RECORDED,
         )
 
-    # Redact stored api_key fields before returning.
+    # Redact stored api_key fields and backfill any new default providers (e.g. openai_compatible).
     redacted_providers: dict[str, dict[str, Any]] = {}
+    for pname, dcfg in defaults.items():
+        redacted_providers[pname] = dict(dcfg)
     for pname, pcfg in (row.providers_json or {}).items():
         if not isinstance(pcfg, dict):
             continue
@@ -462,6 +490,100 @@ async def get_ai_provider_config(session: AsyncSession, *, tenant_id: str) -> AI
         updated_by=row.updated_by,
         updated_at_wib=format_wib(row.updated_at),
     )
+
+
+async def discover_ai_provider_models(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    provider_name: str,
+    base_url_override: str | None = None,
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    """Auto-fetch available models from an OpenAI-compatible router or Ollama endpoint."""
+    pname = provider_name.strip().lower()
+    defaults = _default_ai_providers()
+    row = await session.get(AIProviderConfigModel, tenant_id)
+    saved = (row.providers_json or {}).get(pname) if row else None
+
+    base_url = (
+        (base_url_override or "").strip()
+        or str((saved or {}).get("base_url") or "")
+        or str((defaults.get(pname) or {}).get("base_url") or "")
+    ).rstrip("/")
+    if not base_url:
+        raise ValueError(f"Base URL is required to discover models for provider '{pname}'.")
+
+    api_key = (api_key_override or "").strip()
+    if not api_key and saved and saved.get("api_key"):
+        api_key = decrypt_secret(
+            str(saved["api_key"]),
+            tenant_id=tenant_id,
+            record_id=f"ai:{pname}",
+            field_name="api_key",
+        )
+    if not api_key and pname == "openai_compatible":
+        api_key = os.getenv("OPENAI_COMPATIBLE_API_KEY", "").strip()
+
+    if pname == "ollama":
+        endpoint = f"{base_url}/api/tags"
+    elif base_url.endswith("/v1"):
+        endpoint = f"{base_url}/models"
+    else:
+        endpoint = f"{base_url}/v1/models"
+
+    _assert_egress_allowed(endpoint)
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            resp = await client.get(endpoint, headers=headers)
+            if pname == "ollama" and resp.status_code == 404:
+                endpoint = f"{base_url}/v1/models"
+                _assert_egress_allowed(endpoint)
+                resp = await client.get(endpoint, headers=headers)
+            resp.raise_for_status()
+            body = resp.json()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return {
+            "provider": pname,
+            "endpoint": endpoint,
+            "reachable": False,
+            "count": 0,
+            "models": [],
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            "error": str(exc)[:240],
+        }
+
+    models: list[str] = []
+    if isinstance(body, dict):
+        if isinstance(body.get("data"), list):
+            for item in body["data"]:
+                mid = item.get("id") if isinstance(item, dict) else None
+                if isinstance(mid, str) and mid.strip():
+                    models.append(mid.strip())
+        elif isinstance(body.get("models"), list):
+            for item in body["models"]:
+                name = item.get("name") or item.get("id") if isinstance(item, dict) else None
+                if isinstance(name, str) and name.strip():
+                    clean = name.strip()
+                    models.append(clean if clean.startswith("ollama/") or pname != "ollama" else f"ollama/{clean}")
+
+    unique_sorted = sorted(dict.fromkeys(models))
+    return {
+        "provider": pname,
+        "endpoint": endpoint,
+        "reachable": True,
+        "count": len(unique_sorted),
+        "models": unique_sorted,
+        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        "error": None,
+    }
 
 
 async def save_ai_provider_config(

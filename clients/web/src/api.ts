@@ -607,3 +607,42 @@ export interface SkillPreviewResponse {
   audit: SkillAuditResult
   source_ref: string
 }
+
+export interface TaxiiFeed {
+  id: string
+  tenant_id: string
+  name: string
+  discovery_url: string
+  api_root: string
+  collection_id: string
+  auth_type: 'none' | 'bearer' | 'api_key' | 'basic'
+  api_key_set: boolean
+  enabled: boolean
+  last_sync_at_wib: string
+  last_status: string
+  last_ingested_count: number
+  created_by: string
+  updated_at_wib: string
+}
+
+export interface StixIngestResult {
+  parsed: number
+  ingested: number
+  skipped: number
+  swept_findings: number
+  resweep_matches: number
+  new_ioc_ids: string[]
+  catalog_version?: string
+  feed_id?: string
+  status?: string
+}
+
+export interface AIProviderDiscoverResult {
+  provider: string
+  endpoint: string
+  reachable: boolean
+  count: number
+  models: string[]
+  latency_ms: number
+  error: string | null
+}

@@ -388,3 +388,22 @@ class PlatformSettingsModel(Base):
     settings_json: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_by: Mapped[str] = mapped_column(String(120), default="system")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class TaxiiFeedModel(Base):
+    __tablename__ = "taxii_feeds"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    discovery_url: Mapped[str] = mapped_column(Text)
+    api_root: Mapped[str] = mapped_column(Text, default="")
+    collection_id: Mapped[str] = mapped_column(String(180), default="")
+    auth_type: Mapped[str] = mapped_column(String(32), default="none")
+    api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(64), default="never")
+    last_ingested_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(120), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
