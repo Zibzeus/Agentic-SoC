@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -515,3 +516,40 @@ class EvidenceCrawlModel(Base):
     ai_summary: Mapped[str] = mapped_column(Text, default="")
     triggered_by: Mapped[str] = mapped_column(String(120), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WebhookDeliveryModel(Base):
+    __tablename__ = "webhook_deliveries"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    source_id: Mapped[str] = mapped_column(String(64), index=True)
+    auth_mode: Mapped[str] = mapped_column(String(32), default="none")
+    http_status: Mapped[int] = mapped_column(Integer, default=200)
+    outcome: Mapped[str] = mapped_column(String(32), default="ingested")
+    detected_format: Mapped[str] = mapped_column(String(32), default="generic")
+    remote_ip: Mapped[str] = mapped_column(String(64), default="")
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_detail: Mapped[str] = mapped_column(Text, default="")
+    payload_preview_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EventStreamStateModel(Base):
+    __tablename__ = "event_stream_states"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "integration_id", name="uq_event_stream_tenant_int"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    integration_id: Mapped[str] = mapped_column(String(80))
+    adapter_id: Mapped[str] = mapped_column(String(48))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(32), default="stopped")
+    last_offset: Mapped[int] = mapped_column(BigInteger, default=0)
+    events_received: Mapped[int] = mapped_column(Integer, default=0)
+    detections_ingested: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

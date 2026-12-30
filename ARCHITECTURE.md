@@ -8,7 +8,7 @@
 flowchart TB
     subgraph External["External Telemetry & Response Planes"]
         SIEM["SIEM / EDR / NDR Pull & Syslog :5514<br/>(CrowdStrike · ExtraHop · Wazuh · Elastic · Splunk · Graylog)"]
-        WH["HMAC-SHA256 Webhooks<br/>(±300s Replay Protection)"]
+        WH["HTTPS :7443 Multi-Mode Webhooks<br/>(URI-Path · X-API-Key · Bearer · Basic · HMAC)"]
         TI["Threat Intel<br/>CISA KEV · Abuse.ch Feodo · CINS · Blocklist.de · BYOK"]
     end
 
@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & Event Bus"]
-        PG["PostgreSQL + pgvector<br/>29/29 FORCE RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>31/31 FORCE RLS Tables"]
         NATS["NATS JetStream<br/>(SSE Fan-out)"]
         PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
     end

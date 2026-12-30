@@ -23,6 +23,7 @@ services:
       - ../database/migrations/0008_sprint11_ops.sql:/docker-entrypoint-initdb.d/02g_sprint11_ops.sql:ro
       - ../database/migrations/0009_v1_real_soc.sql:/docker-entrypoint-initdb.d/02h_v1_real_soc.sql:ro
       - ../database/migrations/0010_v1_1_evidence_crawls.sql:/docker-entrypoint-initdb.d/02i_v1_1_evidence_crawls.sql:ro
+      - ../database/migrations/0011_v1_2_webhook_and_streams.sql:/docker-entrypoint-initdb.d/02j_v1_2_webhook_and_streams.sql:ro
       - ../database/init/03_app_role.sh:/docker-entrypoint-initdb.d/03_app_role.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agentic_soc} -d ${POSTGRES_DB:-agentic_soc}"]
@@ -209,8 +210,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      TLS_SAN_IP: ${TLS_SAN_IP:-10.100.31.12}
+      TLS_EXTRA_SANS: ${TLS_EXTRA_SANS:-}
+    volumes:
+      - tls_certs:/etc/nginx/certs
     ports:
       - "${WEB_BIND_HOST:-0.0.0.0}:${WEB_PORT:-7100}:80"
+      - "${WEB_BIND_HOST:-0.0.0.0}:${WEB_TLS_PORT:-7443}:443"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz >/dev/null 2>&1 || exit 1"]
       interval: 10s
@@ -240,3 +247,4 @@ volumes:
   bifrost_data:
   pqc_keys:
   ollama_data:
+  tls_certs:

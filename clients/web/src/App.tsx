@@ -287,7 +287,7 @@ export default function App() {
         <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>29/29</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>31/31</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>

@@ -102,6 +102,22 @@ def _map_severity(raw: Any, *, fmt: str = "generic") -> Severity:
 
 def detect_payload_format(record: dict[str, Any]) -> str:
     """Auto-detect incoming SIEM telemetry schema."""
+    if (
+        isinstance(record.get("metadata"), dict)
+        and isinstance(record.get("event"), dict)
+        and record["metadata"].get("eventType")
+    ):
+        return "crowdstrike"
+    if "detection_id" in record and (
+        "offender" in record
+        or "victim" in record
+        or "offenders" in record
+        or "victims" in record
+        or "risk_score" in record
+        or isinstance(record.get("categories"), list)
+        or "link" in record
+    ):
+        return "extrahop"
     if "class_uid" in record or ("category_uid" in record and "severity_id" in record):
         return "ocsf"
     if (
@@ -265,55 +281,91 @@ def normalize_siem_record(
         iocs = _as_list(evt.get("iocs") or evt.get("ioc") or record.get("iocs"))
 
     elif detected == "crowdstrike":
-        behaviors = record.get("behaviors") if isinstance(record.get("behaviors"), list) else []
+        meta = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+        evt = (
+            record.get("event")
+            if meta.get("eventType") and isinstance(record.get("event"), dict)
+            else record
+        )
+        behaviors = evt.get("behaviors") if isinstance(evt.get("behaviors"), list) else []
         b0 = behaviors[0] if behaviors and isinstance(behaviors[0], dict) else {}
-        device = record.get("device") if isinstance(record.get("device"), dict) else {}
-        ext_id = record.get("composite_id") or record.get("detection_id") or record.get("id")
+        device = evt.get("device") if isinstance(evt.get("device"), dict) else {}
+        ext_id = (
+            evt.get("composite_id")
+            or evt.get("detection_id")
+            or evt.get("DetectId")
+            or evt.get("id")
+            or meta.get("offset")
+        )
         title = str(
-            record.get("name")
-            or record.get("display_name")
+            evt.get("name")
+            or evt.get("display_name")
+            or evt.get("DetectName")
+            or evt.get("DisplayName")
             or b0.get("display_name")
             or b0.get("scenario")
             or b0.get("tactic")
+            or meta.get("eventType")
             or "CrowdStrike Falcon Detection"
         )[:500]
         description = str(
-            record.get("description")
+            evt.get("description")
+            or evt.get("DetectDescription")
+            or evt.get("Description")
             or b0.get("description")
-            or record.get("cmdline")
+            or evt.get("cmdline")
+            or evt.get("CommandLine")
             or b0.get("cmdline")
             or ""
         )
         severity = _map_severity(
-            record.get("severity")
-            or record.get("max_severity")
+            evt.get("severity")
+            or evt.get("max_severity")
+            or evt.get("Severity")
+            or evt.get("SeverityName")
             or b0.get("severity")
-            or record.get("severity_name"),
+            or evt.get("severity_name"),
             fmt="crowdstrike",
         )
-        host = str(device.get("hostname") or record.get("hostname") or record.get("host_name") or "")
+        host = str(
+            device.get("hostname")
+            or evt.get("hostname")
+            or evt.get("host_name")
+            or evt.get("ComputerName")
+            or ""
+        )
         ip = str(
             device.get("local_ip")
             or device.get("external_ip")
-            or record.get("local_ip")
-            or record.get("external_ip")
+            or evt.get("local_ip")
+            or evt.get("external_ip")
+            or evt.get("LocalIP")
+            or evt.get("ExternalIP")
             or ""
         )
         user = str(
-            record.get("user_name")
+            evt.get("user_name")
+            or evt.get("UserName")
             or b0.get("user_name")
             or device.get("last_logged_in_user")
             or ""
         )
         mitre_items: list[str] = []
-        for raw_m in (record.get("technique_id"), b0.get("technique_id")):
+        for raw_m in (evt.get("technique_id"), evt.get("TechniqueId"), b0.get("technique_id")):
             mitre_items.extend(_as_list(raw_m))
         for beh in behaviors:
             if isinstance(beh, dict) and beh.get("technique_id"):
                 mitre_items.extend(_as_list(beh.get("technique_id")))
         mitre = list(dict.fromkeys(mitre_items))
         ioc_items: list[str] = []
-        for raw_i in (record.get("ioc_value"), record.get("sha256"), b0.get("ioc_value"), b0.get("sha256")):
+        for raw_i in (
+            evt.get("ioc_value"),
+            evt.get("IOCValue"),
+            evt.get("sha256"),
+            evt.get("SHA256String"),
+            b0.get("ioc_value"),
+            b0.get("sha256"),
+        ):
             ioc_items.extend(_as_list(raw_i))
         for beh in behaviors:
             if isinstance(beh, dict):
@@ -324,8 +376,16 @@ def normalize_siem_record(
     elif detected == "extrahop":
         participants = record.get("participants") if isinstance(record.get("participants"), list) else []
         ext_id = record.get("id") or record.get("detection_id")
-        title = str(record.get("title") or record.get("type") or "ExtraHop Reveal(x) Detection")[:500]
-        description = str(record.get("description") or "")
+        categories = _as_list(record.get("categories"))
+        title = str(
+            record.get("title")
+            or record.get("type")
+            or (f"ExtraHop: {', '.join(categories[:2])}" if categories else "ExtraHop Reveal(x) Detection")
+        )[:500]
+        desc_parts = [str(record.get("description") or "").strip()]
+        if record.get("link"):
+            desc_parts.append(f"Link: {record['link']}")
+        description = "\n".join(p for p in desc_parts if p)
         severity = _map_severity(record.get("risk_score") or record.get("severity"), fmt="extrahop")
         host = ""
         ip = ""
@@ -336,13 +396,31 @@ def normalize_siem_record(
                     continue
                 if role_pref and p.get("role") != role_pref:
                     continue
-                val = str(p.get("object_value") or "").strip()
-                hostname = str(p.get("hostname") or "").strip()
+                val = str(p.get("object_value") or p.get("ipaddr") or "").strip()
+                hostname = str(p.get("hostname") or p.get("name") or "").strip()
                 if not host and hostname:
                     host = hostname
                 if not ip and val:
                     ip = val
                 if p.get("role") == "offender" and val:
+                    ioc_items.append(val)
+        # ExtraHop Notification Webhook format: offender / victim / offenders / victims fields.
+        for field_name in ("offender", "offenders", "victim", "victims"):
+            raw_ent = record.get(field_name)
+            entries = raw_ent if isinstance(raw_ent, list) else ([raw_ent] if raw_ent is not None else [])
+            for ent in entries:
+                if isinstance(ent, dict):
+                    val = str(ent.get("object_value") or ent.get("ipaddr") or ent.get("ip") or "").strip()
+                    hostname = str(ent.get("hostname") or ent.get("name") or "").strip()
+                else:
+                    raw_s = str(ent).strip()
+                    val = raw_s
+                    hostname = ""
+                if not host and hostname:
+                    host = hostname
+                if not ip and val:
+                    ip = val
+                if field_name.startswith("offender") and val:
                     ioc_items.append(val)
         user = str(record.get("user") or "")
         mitre_raw: list[str] = []
