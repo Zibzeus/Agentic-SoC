@@ -8,6 +8,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -29,6 +30,7 @@ from packages.shared.time_utils import NOT_RECORDED, format_wib, utc_now
 from services.api.core.bifrost_sync import sync_providers_to_bifrost
 from services.api.core.federation import create_or_update_source
 from services.api.core.governance import append_ledger_entry
+from services.api.core.stix_taxii import validate_ti_url
 from services.api.core.triage import ingest_finding
 from services.api.db.models import AIProviderConfigModel, FindingModel, IntegrationModel, UserModel
 from services.connectors.pull_adapters import (
@@ -58,10 +60,13 @@ SECRET_FIELD_HINTS = (
 )
 VALID_INTEGRATION_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
 SNAPSHOT_PATH = Path(__file__).resolve().parents[3] / "tools" / "mcp" / "frozen_tools.snapshot.json"
+_MCP_OAUTH_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
 
 def is_secret_field(field_name: str) -> bool:
     low = field_name.lower()
+    if low == "oauth_token_url":
+        return False
     return any(hint in low for hint in SECRET_FIELD_HINTS)
 
 
@@ -216,6 +221,7 @@ async def save_integration(
     )
     await session.commit()
     await session.refresh(row)
+    _MCP_OAUTH_CACHE.pop((tenant_id, integration_id), None)
     return _to_read(row)
 
 
@@ -244,6 +250,7 @@ async def set_integration_enabled(
     )
     await session.commit()
     await session.refresh(row)
+    _MCP_OAUTH_CACHE.pop((tenant_id, integration_id), None)
     return _to_read(row)
 
 
@@ -266,6 +273,7 @@ async def delete_integration(
         payload={"integration_id": integration_id},
     )
     await session.commit()
+    _MCP_OAUTH_CACHE.pop((tenant_id, integration_id), None)
 
 
 async def test_integration(
@@ -318,9 +326,23 @@ async def test_integration(
             )
 
         headers: dict[str, str] = {"Accept": "application/json, text/event-stream"}
-        token = _extract_bearer_token(secrets)
         auth_header = str(cfg.get("auth_header") or "Authorization").strip()
         verify_tls = _parse_bool(cfg.get("verify_tls", True), True)
+        try:
+            token = await _resolve_mcp_bearer_token(row, cfg, secrets)
+        except Exception as exc:
+            row.last_test_at = now
+            row.last_error = f"OAuth2 token exchange failed: {exc}"
+            row.health_state = SourceHealthState.FAILING_ONCE.value
+            await session.commit()
+            return IntegrationTestResult(
+                id=integration_id,
+                success=False,
+                health_state=row.health_state,
+                message=f"OAuth2 token exchange failed: {exc}",
+                latency_ms=None,
+                tested_at_wib=format_wib(now),
+            )
         if token:
             if auth_header.lower() == "authorization":
                 low = token.lower()
@@ -330,10 +352,29 @@ async def test_integration(
         t0 = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=8.0, verify=verify_tls, follow_redirects=False) as client:
-                resp = await client.get(url, headers=headers)
+                if row.transport == "http":
+                    init_body = {
+                        "jsonrpc": "2.0",
+                        "id": 0,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "clientInfo": {"name": "agentic-soc", "version": "1.2.2"},
+                        },
+                    }
+                    resp = await client.post(url, json=init_body, headers=headers)
+                    if resp.status_code == 405:
+                        resp = await client.get(url, headers=headers)
+                else:
+                    resp = await client.get(url, headers=headers)
             latency_ms = int((time.monotonic() - t0) * 1000)
-            ok = resp.status_code < 500
-            msg = f"Reachable: HTTP {resp.status_code} ({latency_ms} ms)"
+            if resp.status_code in {401, 403}:
+                ok = False
+                msg = f"Authentication failed: HTTP {resp.status_code} ({latency_ms} ms)"
+            else:
+                ok = resp.status_code < 500
+                msg = f"Reachable: HTTP {resp.status_code} ({latency_ms} ms)"
         except Exception as exc:
             ok = False
             msg = f"Connection failed: {exc}"
@@ -828,11 +869,95 @@ def _parse_bool(val: Any, default: bool = True) -> bool:
     return str(val).strip().lower() not in {"0", "false", "no", "off"}
 
 
+def _derive_oauth_token_url(mcp_url: str, cfg: dict[str, Any]) -> str:
+    explicit = str(cfg.get("oauth_token_url") or "").strip()
+    if explicit:
+        return explicit
+    host = (urlparse(mcp_url).hostname or "").lower()
+    if host == "mcp.crowdstrike.com":
+        return "https://api.crowdstrike.com/oauth2/token"
+    match = re.match(r"^mcp\.([a-z0-9-]+)\.crowdstrike\.com$", host)
+    if match:
+        return f"https://api.{match.group(1)}.crowdstrike.com/oauth2/token"
+    return ""
+
+
+def _assert_oauth_url_safe(token_url: str) -> None:
+    try:
+        _assert_egress_allowed(token_url)
+        return
+    except HTTPException:
+        pass
+    try:
+        validate_ti_url(token_url)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=f"OAuth2 token endpoint blocked by SSRF policy: {exc}",
+        ) from exc
+
+
+async def _resolve_mcp_bearer_token(
+    row: IntegrationModel,
+    cfg: dict[str, Any],
+    secrets: dict[str, str],
+) -> str | None:
+    cid = str(secrets.get("client_id") or cfg.get("client_id") or "").strip()
+    csec = str(secrets.get("client_secret") or "").strip()
+    if cid and csec:
+        cache_key = (row.tenant_id, row.id)
+        cached = _MCP_OAUTH_CACHE.get(cache_key)
+        if cached and time.monotonic() < cached[1] - 60:
+            return cached[0]
+
+        mcp_url = str(cfg.get("url") or cfg.get("base_url") or cfg.get("server_url") or "").strip()
+        verify_tls = _parse_bool(cfg.get("verify_tls", True), True)
+        token_url = _derive_oauth_token_url(mcp_url, cfg)
+
+        if not token_url and mcp_url:
+            _assert_egress_allowed(mcp_url)
+            parsed = urlparse(mcp_url)
+            meta_url = f"{parsed.scheme}://{parsed.netloc}/.well-known/oauth-protected-resource"
+            try:
+                async with httpx.AsyncClient(timeout=8.0, verify=verify_tls, follow_redirects=False) as client:
+                    meta_resp = await client.get(meta_url, headers={"Accept": "application/json"})
+                if 200 <= meta_resp.status_code < 300:
+                    auth_servers = (meta_resp.json() or {}).get("authorization_servers") or []
+                    if isinstance(auth_servers, list) and auth_servers:
+                        token_url = f"{str(auth_servers[0]).rstrip('/')}/oauth2/token"
+            except Exception:
+                pass
+
+        if token_url:
+            _assert_oauth_url_safe(token_url)
+            async with httpx.AsyncClient(timeout=12.0, verify=verify_tls, follow_redirects=False) as client:
+                resp = await client.post(
+                    token_url,
+                    data={
+                        "client_id": cid,
+                        "client_secret": csec,
+                        "grant_type": "client_credentials",
+                    },
+                    headers={"Accept": "application/json"},
+                )
+            resp.raise_for_status()
+            data = resp.json() or {}
+            access_token = str(data.get("access_token") or "").strip()
+            if not access_token:
+                raise ValueError("OAuth2 token response did not include access_token.")
+            expires_in = int(data.get("expires_in") or 1800)
+            _MCP_OAUTH_CACHE[cache_key] = (access_token, time.monotonic() + max(120, expires_in))
+            return access_token
+
+    return _extract_bearer_token(secrets)
+
+
 def _build_mcp_request_payload(
     row: IntegrationModel,
     *,
     tool: str | None = None,
     arguments: dict[str, Any] | None = None,
+    resolved_token: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     cfg = dict(row.config_json or {})
     secrets = _decrypt_integration_secrets(row)
@@ -854,7 +979,7 @@ def _build_mcp_request_payload(
     payload = {
         "server_id": row.id,
         "url": url,
-        "bearer_token": _extract_bearer_token(secrets),
+        "bearer_token": resolved_token if resolved_token is not None else _extract_bearer_token(secrets),
         "auth_header": str(cfg.get("auth_header") or "Authorization").strip() or "Authorization",
         "verify_tls": _parse_bool(cfg.get("verify_tls", True), True),
     }
@@ -878,7 +1003,12 @@ async def discover_integration_tools(
     if not row.enabled:
         raise ValueError(f"Integration '{integration_id}' is disabled.")
 
-    transport, payload = _build_mcp_request_payload(row)
+    resolved_tok: str | None = None
+    if row.transport != "stdio":
+        resolved_tok = await _resolve_mcp_bearer_token(
+            row, dict(row.config_json or {}), _decrypt_integration_secrets(row)
+        )
+    transport, payload = _build_mcp_request_payload(row, resolved_token=resolved_tok)
     if (os.getenv("MCP_RUNNER_URL") or "").strip():
         path = "/stdio/discover" if transport == "stdio" else "/remote/discover"
         return await _call_runner_endpoint(path, payload)
@@ -902,7 +1032,14 @@ async def invoke_integration_tool(
     if not row.enabled:
         raise ValueError(f"Integration '{integration_id}' is disabled.")
 
-    transport, payload = _build_mcp_request_payload(row, tool=tool_name, arguments=arguments)
+    resolved_tok: str | None = None
+    if row.transport != "stdio":
+        resolved_tok = await _resolve_mcp_bearer_token(
+            row, dict(row.config_json or {}), _decrypt_integration_secrets(row)
+        )
+    transport, payload = _build_mcp_request_payload(
+        row, tool=tool_name, arguments=arguments, resolved_token=resolved_tok
+    )
     success = False
     try:
         if (os.getenv("MCP_RUNNER_URL") or "").strip():

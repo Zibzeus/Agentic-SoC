@@ -227,3 +227,170 @@ async def test_integrations_plumbing_mcp_surface_and_stdio_disabled(tmp_path, mo
         server.shutdown()
         server.server_close()
         mcp_runner_main.breaker.reset()
+
+
+def test_derive_oauth_token_url_regions_and_override() -> None:
+    from services.api.core.integrations import _derive_oauth_token_url
+
+    assert _derive_oauth_token_url("https://mcp.crowdstrike.com/v1", {}) == "https://api.crowdstrike.com/oauth2/token"
+    assert (
+        _derive_oauth_token_url("https://mcp.us-2.crowdstrike.com/v1", {})
+        == "https://api.us-2.crowdstrike.com/oauth2/token"
+    )
+    assert (
+        _derive_oauth_token_url("https://mcp.eu-1.crowdstrike.com/v1", {})
+        == "https://api.eu-1.crowdstrike.com/oauth2/token"
+    )
+    assert (
+        _derive_oauth_token_url(
+            "https://mcp.example.internal/mcp",
+            {"oauth_token_url": "https://auth.example.internal/token"},
+        )
+        == "https://auth.example.internal/token"
+    )
+
+
+@pytest.mark.asyncio
+async def test_mcp_oauth2_exchange_cache_eviction_and_test_401(tmp_path, monkeypatch) -> None:
+    from packages.shared.schemas import IntegrationSaveRequest
+    from services.api.core.integrations import _MCP_OAUTH_CACHE, save_integration, test_integration
+
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DEV_MODE", "false")
+    monkeypatch.setenv("MCP_RUNNER_URL", "")
+    _MCP_OAUTH_CACHE.clear()
+
+    token_calls = 0
+
+    class OAuthAndMcpHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            nonlocal token_calls
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode()
+            if self.path == "/oauth2/token":
+                token_calls += 1
+                assert "client_id=cid-1" in raw and "client_secret=csec-1" in raw
+                out = json.dumps({"access_token": f"oauth-tok-{token_calls}", "expires_in": 1800}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+
+            auth = self.headers.get("Authorization") or ""
+            if not auth.startswith("Bearer oauth-tok-"):
+                self.send_response(401)
+                self.end_headers()
+                return
+            body = json.loads(raw)
+            if body.get("method") == "initialize":
+                res = {"protocolVersion": "2025-03-26"}
+            elif body.get("method") == "notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+            elif body.get("method") == "tools/list":
+                res = {"tools": [{"name": "cs_oauth_tool"}]}
+            else:
+                res = {"echo": True}
+            out = json.dumps({"jsonrpc": "2.0", "id": body.get("id", 1), "result": res}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, format: str, *args) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), OAuthAndMcpHandler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    db_url = f"sqlite+aiosqlite:///{tmp_path}/v122_oauth.db"
+    app = create_app(database_url=db_url, nats_url="")
+
+    try:
+        async with app.router.lifespan_context(app):
+            async with app.state.db.session_maker() as s:
+                await set_tenant_rls(s, "default-soc")
+                await save_integration(
+                    s,
+                    tenant_id="default-soc",
+                    integration_id="cs-oauth",
+                    payload=IntegrationSaveRequest(
+                        name="CS OAuth MCP",
+                        category="EDR / XDR",
+                        transport="http",
+                        enabled=True,
+                        config={
+                            "url": f"http://127.0.0.1:{port}/v1",
+                            "oauth_token_url": f"http://127.0.0.1:{port}/oauth2/token",
+                            "client_id": "cid-1",
+                            "client_secret": "csec-1",
+                            "verify_tls": False,
+                        },
+                    ),
+                    actor="admin",
+                )
+                disc = await discover_integration_tools(s, tenant_id="default-soc", integration_id="cs-oauth")
+                assert disc["tools"][0]["name"] == "cs_oauth_tool"
+                assert token_calls == 1
+
+                # Cached token reused on subsequent tool call
+                inv = await invoke_integration_tool(
+                    s,
+                    tenant_id="default-soc",
+                    integration_id="cs-oauth",
+                    tool_name="cs_oauth_tool",
+                    arguments={},
+                    actor="admin",
+                )
+                assert inv["result"]["echo"] is True
+                assert token_calls == 1
+
+                # Saving integration evicts cache so next call fetches a fresh token
+                await save_integration(
+                    s,
+                    tenant_id="default-soc",
+                    integration_id="cs-oauth",
+                    payload=IntegrationSaveRequest(
+                        name="CS OAuth MCP",
+                        category="EDR / XDR",
+                        transport="http",
+                        enabled=True,
+                        config={
+                            "url": f"http://127.0.0.1:{port}/v1",
+                            "oauth_token_url": f"http://127.0.0.1:{port}/oauth2/token",
+                            "client_id": "cid-1",
+                            "client_secret": "csec-1",
+                            "verify_tls": False,
+                        },
+                    ),
+                    actor="admin",
+                )
+                await discover_integration_tools(s, tenant_id="default-soc", integration_id="cs-oauth")
+                assert token_calls == 2
+
+                # test_integration marks 401 as failure (not healthy)
+                await save_integration(
+                    s,
+                    tenant_id="default-soc",
+                    integration_id="cs-unauth",
+                    payload=IntegrationSaveRequest(
+                        name="CS Unauth",
+                        category="EDR / XDR",
+                        transport="http",
+                        enabled=True,
+                        config={"url": f"http://127.0.0.1:{port}/v1", "verify_tls": False},
+                    ),
+                    actor="admin",
+                )
+                res_401 = await test_integration(s, tenant_id="default-soc", integration_id="cs-unauth")
+                assert res_401.success is False
+                assert "401" in res_401.message
+    finally:
+        _MCP_OAUTH_CACHE.clear()
+        server.shutdown()
+        server.server_close()
+        mcp_runner_main.breaker.reset()
