@@ -234,11 +234,14 @@ export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
     category: 'EDR / XDR',
     transport: 'http',
     license: 'Apache-2.0',
-    description: 'Connect to falcon-mcp over Streamable HTTP/HTTPS (zero local STDIO subprocesses).',
+    description: 'Connect to CrowdStrike Hosted Remote MCP over Streamable HTTP/HTTPS with automatic OAuth2 token exchange (zero STDIO).',
     fields: [
-      { name: 'url', label: 'MCP Endpoint URL (HTTPS)', type: 'url', required: true, default: 'https://falcon-mcp.internal:8443/mcp' },
+      { name: 'url', label: 'MCP Endpoint URL (HTTPS)', type: 'url', required: true, default: 'https://mcp.us-2.crowdstrike.com/v1' },
+      { name: 'client_id', label: 'OAuth2 Client ID', type: 'text', required: false },
+      { name: 'client_secret', label: 'OAuth2 Client Secret', type: 'password', required: false },
+      { name: 'oauth_token_url', label: 'OAuth2 Token URL (optional, auto-derived)', type: 'url', required: false, placeholder: 'https://api.us-2.crowdstrike.com/oauth2/token' },
+      { name: 'api_token', label: 'Static Bearer Token / API Key (optional override)', type: 'password', required: false },
       { name: 'auth_header', label: 'Auth Header (Authorization / X-API-Key)', type: 'text', default: 'Authorization' },
-      { name: 'api_token', label: 'Bearer Token / API Key', type: 'password', required: false },
       { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
     ]
   },

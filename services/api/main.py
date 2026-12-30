@@ -90,7 +90,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
 
     app = FastAPI(
         title="Agentic-Soc Control Plane",
-        version="1.2.1",
+        version="1.2.2",
         description="Standalone SIEM-agnostic AGPL-3.0 Agentic SOC Platform.",
         lifespan=lifespan,
     )
@@ -130,7 +130,7 @@ def create_app(database_url: str | None = None, nats_url: str | None = None) -> 
         return {
             "ok": True,
             "service": "agentic-soc-api",
-            "version": "1.2.1",
+            "version": "1.2.2",
             "env": os.getenv("ENV", "development"),
             "time_wib": format_wib(wib_now()),
         }
