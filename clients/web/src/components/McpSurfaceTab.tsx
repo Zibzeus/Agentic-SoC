@@ -31,11 +31,13 @@ export default function McpSurfaceTab() {
 
   if (!info) return null
 
+  const host = typeof window !== 'undefined' ? window.location.hostname : '10.100.31.12'
+  const httpsEndpoint = info.https_endpoint ?? `https://${host}:7443/mcp`
   const snippet = JSON.stringify(
     {
       mcpServers: {
         'agentic-soc': {
-          url: info.endpoint,
+          url: httpsEndpoint,
           headers: { Authorization: 'Bearer <YOUR_AGENTIC_SOC_JWT>' }
         }
       }
@@ -61,6 +63,7 @@ export default function McpSurfaceTab() {
           <h2 className="vg-section-title">Agentic-Soc Inbound MCP Server</h2>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             <span className="vg-pill good">● Active</span>
+            <span className="vg-pill">HTTPS :7443 · Zero-STDIO</span>
             <span className="vg-pill">JSON-RPC 2.0</span>
             <span className="vg-pill teal">RBAC + RLS Enforced</span>
           </div>
@@ -70,7 +73,9 @@ export default function McpSurfaceTab() {
         </p>
 
         <dl style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px 12px', fontSize: '0.8125rem', margin: '0 0 14px' }}>
-          <dt style={{ color: 'var(--tx3)' }}>Endpoint</dt>
+          <dt style={{ color: 'var(--tx3)' }}>HTTPS Endpoint</dt>
+          <dd style={{ margin: 0 }}><code style={{ color: 'var(--good)' }}>{httpsEndpoint}</code></dd>
+          <dt style={{ color: 'var(--tx3)' }}>HTTP Endpoint</dt>
           <dd style={{ margin: 0 }}><code style={{ color: 'var(--ac)' }}>{info.endpoint}</code></dd>
           <dt style={{ color: 'var(--tx3)' }}>Auth Model</dt>
           <dd style={{ margin: 0, color: 'var(--tx1)' }}>{info.auth}</dd>

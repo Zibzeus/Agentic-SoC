@@ -332,6 +332,7 @@ export interface IntegrationTestResult {
 export interface McpSurfaceInfo {
   enabled: boolean
   endpoint: string
+  https_endpoint?: string
   path: string
   protocol: string
   auth: string

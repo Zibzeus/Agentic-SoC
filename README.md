@@ -1,7 +1,7 @@
 # Agentic-Soc
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Release](https://img.shields.io/badge/Release-v1.2.0-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v1.2.0)
+[![Release](https://img.shields.io/badge/Release-v1.2.1-0071EC)](https://github.com/Zibzeus/Agentic-SoC/releases/tag/v1.2.1)
 [![React 18 + Vite](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-646CFF?logo=vite&logoColor=white)](clients/web)
 [![Post-Quantum Ready](https://img.shields.io/badge/PQC-FIPS%20203%20%2F%20204-0A7F5A)](packages/shared/pqc.py)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
