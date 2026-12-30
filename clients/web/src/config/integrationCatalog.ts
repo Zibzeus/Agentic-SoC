@@ -230,16 +230,16 @@ export const INTEGRATION_CATALOG: IntegrationMetadata[] = [
   },
   {
     id: 'crowdstrike',
-    name: 'CrowdStrike Falcon (MCP)',
+    name: 'CrowdStrike Falcon (Remote HTTPS MCP)',
     category: 'EDR / XDR',
-    transport: 'stdio',
+    transport: 'http',
     license: 'Apache-2.0',
-    description: 'Endpoint detections, host search, and Spotlight KEV queries via official falcon-mcp.',
+    description: 'Connect to falcon-mcp over Streamable HTTP/HTTPS (zero local STDIO subprocesses).',
     fields: [
-      { name: 'command', label: 'Command', type: 'text', required: true, default: 'uvx' },
-      { name: 'args_csv', label: 'Args', type: 'text', default: 'falcon-mcp==0.19.0' },
-      { name: 'client_id', label: 'Falcon Client ID', type: 'text', required: true },
-      { name: 'client_secret', label: 'Falcon Client Secret', type: 'password', required: true }
+      { name: 'url', label: 'MCP Endpoint URL (HTTPS)', type: 'url', required: true, default: 'https://falcon-mcp.internal:8443/mcp' },
+      { name: 'auth_header', label: 'Auth Header (Authorization / X-API-Key)', type: 'text', default: 'Authorization' },
+      { name: 'api_token', label: 'Bearer Token / API Key', type: 'password', required: false },
+      { name: 'verify_tls', label: 'Verify TLS Certificates', type: 'boolean', default: true }
     ]
   },
   {

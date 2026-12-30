@@ -219,6 +219,9 @@ class RemoteMcpRequest(BaseModel):
     server_id: str
     url: str
     bearer_token: str | None = None
+    auth_header: str = "Authorization"
+    custom_headers: dict[str, str] = Field(default_factory=dict)
+    verify_tls: bool = True
     tool: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     timeout_seconds: float = Field(default=10.0, ge=1.0, le=15.0)
@@ -234,14 +237,59 @@ class StdioMcpRequest(BaseModel):
     timeout_seconds: float = Field(default=_STDIO_TIMEOUT_SECONDS, ge=1.0, le=_STDIO_TIMEOUT_SECONDS)
 
 
+def _build_remote_headers(req: RemoteMcpRequest) -> dict[str, str]:
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    for k, v in (req.custom_headers or {}).items():
+        key = str(k).strip()
+        if key:
+            headers[key] = str(v)
+    if req.bearer_token:
+        hdr = (req.auth_header or "Authorization").strip()
+        tok = req.bearer_token.strip()
+        if hdr.lower() == "authorization":
+            low = tok.lower()
+            headers[hdr] = tok if low.startswith(("bearer ", "basic ", "token ")) else f"Bearer {tok}"
+        else:
+            headers[hdr] = tok
+    return headers
+
+
+def _parse_mcp_http_response(resp: httpx.Response) -> dict[str, Any]:
+    ct = (resp.headers.get("content-type") or "").lower()
+    if "text/event-stream" in ct:
+        last_obj: dict[str, Any] | None = None
+        last_rpc: dict[str, Any] | None = None
+        for line in resp.text.splitlines():
+            stripped = line.strip()
+            if not stripped.startswith("data:"):
+                continue
+            raw_data = stripped[5:].strip()
+            if not raw_data or raw_data == "[DONE]":
+                continue
+            try:
+                obj = json.loads(raw_data)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                last_obj = obj
+                if "result" in obj or "error" in obj:
+                    last_rpc = obj
+        chosen = last_rpc or last_obj
+        if chosen is None:
+            raise ValueError("SSE response contained no valid JSON-RPC payload.")
+        return chosen
+    return resp.json()
+
+
 async def execute_remote_mcp(req: RemoteMcpRequest, *, method: str) -> dict[str, Any]:
     _assert_egress_allowed(req.url)
     target_key = f"http:{req.server_id}"
     breaker.assert_closed(target_key)
 
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if req.bearer_token:
-        headers["Authorization"] = f"Bearer {req.bearer_token}"
+    headers = _build_remote_headers(req)
 
     params: dict[str, Any] = {}
     if method == "tools/call":
@@ -249,12 +297,44 @@ async def execute_remote_mcp(req: RemoteMcpRequest, *, method: str) -> dict[str,
             raise HTTPException(status_code=400, detail="tool is required for tools/call.")
         params = {"name": req.tool, "arguments": req.arguments}
 
+    init_body = {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "agentic-soc", "version": "1.2.1"},
+        },
+    }
     rpc_body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     try:
-        async with httpx.AsyncClient(timeout=req.timeout_seconds, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=req.timeout_seconds,
+            verify=req.verify_tls,
+            follow_redirects=False,
+        ) as client:
+            try:
+                init_resp = await client.post(req.url, json=init_body, headers=headers)
+            except (httpx.RemoteProtocolError, httpx.ReadError):
+                # Some stateless JSON-RPC MCP servers crash/close on unknown 'initialize' method.
+                init_resp = None
+            if init_resp is not None:
+                if init_resp.status_code in {401, 403}:
+                    init_resp.raise_for_status()
+                if 200 <= init_resp.status_code < 300:
+                    sess_id = init_resp.headers.get("mcp-session-id") or init_resp.headers.get("Mcp-Session-Id")
+                    if sess_id:
+                        headers["Mcp-Session-Id"] = sess_id
+                        notif_body = {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}
+                        try:
+                            await client.post(req.url, json=notif_body, headers=headers)
+                        except httpx.HTTPError:
+                            pass
+
             resp = await client.post(req.url, json=rpc_body, headers=headers)
             resp.raise_for_status()
-            data = resp.json()
+            data = _parse_mcp_http_response(resp)
     except HTTPException:
         raise
     except (httpx.HTTPError, ValueError) as exc:

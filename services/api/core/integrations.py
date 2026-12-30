@@ -317,13 +317,19 @@ async def test_integration(
                 tested_at_wib=format_wib(now),
             )
 
-        headers: dict[str, str] = {"Accept": "application/json"}
-        token = secrets.get("api_token") or secrets.get("token") or secrets.get("api_key") or secrets.get("bearer_token")
+        headers: dict[str, str] = {"Accept": "application/json, text/event-stream"}
+        token = _extract_bearer_token(secrets)
+        auth_header = str(cfg.get("auth_header") or "Authorization").strip()
+        verify_tls = _parse_bool(cfg.get("verify_tls", True), True)
         if token:
-            headers["Authorization"] = f"Bearer {token}"
+            if auth_header.lower() == "authorization":
+                low = token.lower()
+                headers[auth_header] = token if low.startswith(("bearer ", "basic ", "token ")) else f"Bearer {token}"
+            else:
+                headers[auth_header] = token
         t0 = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=8.0, verify=verify_tls, follow_redirects=False) as client:
                 resp = await client.get(url, headers=headers)
             latency_ms = int((time.monotonic() - t0) * 1000)
             ok = resp.status_code < 500
@@ -494,10 +500,14 @@ async def import_mcp_json(
             headers = entry.get("headers") or {}
             if isinstance(headers, dict):
                 auth = str(headers.get("Authorization") or "")
+                api_key_hdr = str(headers.get("X-API-Key") or headers.get("x-api-key") or "").strip()
                 if auth.lower().startswith("bearer "):
                     tok = auth.split(" ", 1)[1].strip()
                     if tok and not tok.startswith("${"):
                         cfg["api_token"] = tok
+                elif api_key_hdr and not api_key_hdr.startswith("${"):
+                    cfg["api_token"] = api_key_hdr
+                    cfg["auth_header"] = "X-API-Key"
             enabled = False
         elif entry.get("command"):
             transport = "stdio"
@@ -537,9 +547,12 @@ async def import_mcp_json(
 def get_mcp_surface_info() -> dict[str, Any]:
     tools = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8")).get("tools", []) if SNAPSHOT_PATH.exists() else []
     base = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:7100").rstrip("/")
+    tls_ip = os.getenv("TLS_SAN_IP", "10.100.31.12").strip() or "10.100.31.12"
+    tls_port = os.getenv("WEB_TLS_PORT", "7443").strip() or "7443"
     return {
         "enabled": True,
         "endpoint": f"{base}/mcp",
+        "https_endpoint": f"https://{tls_ip}:{tls_port}/mcp",
         "path": "/mcp",
         "protocol": "JSON-RPC 2.0",
         "auth": "Bearer JWT or X-Agent-Internal-Token (RBAC + PostgreSQL RLS enforced)",
@@ -807,6 +820,14 @@ def _extract_bearer_token(secrets: dict[str, str]) -> str | None:
     )
 
 
+def _parse_bool(val: Any, default: bool = True) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    return str(val).strip().lower() not in {"0", "false", "no", "off"}
+
+
 def _build_mcp_request_payload(
     row: IntegrationModel,
     *,
@@ -830,7 +851,15 @@ def _build_mcp_request_payload(
     url = str(cfg.get("url") or cfg.get("base_url") or cfg.get("server_url") or "").strip()
     if not url:
         raise ValueError("Integration endpoint URL is required for MCP tool execution.")
-    payload = {"server_id": row.id, "url": url, "bearer_token": _extract_bearer_token(secrets)}
+    payload = {
+        "server_id": row.id,
+        "url": url,
+        "bearer_token": _extract_bearer_token(secrets),
+        "auth_header": str(cfg.get("auth_header") or "Authorization").strip() or "Authorization",
+        "verify_tls": _parse_bool(cfg.get("verify_tls", True), True),
+    }
+    if isinstance(cfg.get("custom_headers"), dict):
+        payload["custom_headers"] = {str(k): str(v) for k, v in cfg["custom_headers"].items()}
     if tool:
         payload["tool"] = tool
         payload["arguments"] = arguments or {}
