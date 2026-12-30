@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiFetch, DeviceTriageRow, Finding, formatError } from '../api'
+import { apiFetch, DeviceTriageRow, EvidenceCrawlItem, Finding, formatError } from '../api'
+import type { Tab } from '../App'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 
 const KILL_CHAIN_STAGES = [
@@ -23,15 +24,19 @@ function sevPill(sev: string): string {
 
 export default function Triage({
   onNotify,
+  onNavigate,
   refreshKey = 0
 }: {
   onNotify?: (msg: string) => void
+  onNavigate?: (tab: Tab) => void
   refreshKey?: number
 }) {
   const [mode, setMode] = useState<'devices' | 'queue'>('devices')
   const [bucket, setBucket] = useState<(typeof BUCKETS)[number]>('all')
   const [devices, setDevices] = useState<DeviceTriageRow[]>([])
   const [queue, setQueue] = useState<Finding[]>([])
+  const [crawls, setCrawls] = useState<Record<string, EvidenceCrawlItem>>({})
+  const [crawlingId, setCrawlingId] = useState('')
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -75,6 +80,25 @@ export default function Triage({
       reload()
     } catch (err) {
       setError(formatError(err))
+    }
+  }
+
+  const crawlFinding = async (findingId: string) => {
+    setError('')
+    setCrawlingId(findingId)
+    try {
+      const res = await apiFetch<EvidenceCrawlItem>(`/api/v1/findings/${findingId}/crawl`, {
+        method: 'POST',
+        body: JSON.stringify({ trigger_mode: 'manual' })
+      })
+      setCrawls((prev) => ({ ...prev, [findingId]: res }))
+      const note = `Crawled ${findingId}: ${res.evidence_count} evidence hit(s), ${res.mcp_calls} MCP call(s) (${res.duration_ms} ms).`
+      setMessage(note)
+      onNotify?.(note)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setCrawlingId('')
     }
   }
 
@@ -140,9 +164,13 @@ export default function Triage({
             {visibleDevices.length === 0 ? (
               <EmptyState
                 title="No devices in this bucket"
-                description={bucket === 'all' ? 'Seed Mock SIEM Fleet or connect a source to ingest findings.' : `No endpoints currently sit in "${bucket.replace(/_/g, ' ')}".`}
-                actionLabel={bucket !== 'all' ? 'Show All Buckets' : undefined}
-                onAction={bucket !== 'all' ? () => setBucket('all') : undefined}
+                description={
+                  bucket === 'all'
+                    ? 'Waiting for passive detections on Syslog :5514 or Webhook — High & Critical alerts automatically trigger Active Evidence Crawl.'
+                    : `No endpoints currently sit in "${bucket.replace(/_/g, ' ')}".`
+                }
+                actionLabel={bucket !== 'all' ? 'Show All Buckets' : onNavigate ? 'Open Passive Datafeed' : undefined}
+                onAction={bucket !== 'all' ? () => setBucket('all') : onNavigate ? () => onNavigate('sources') : undefined}
               />
             ) : (
               visibleDevices.map((d) => (
@@ -217,8 +245,10 @@ export default function Triage({
         </>
       ) : queue.length === 0 ? (
         <EmptyState
-          title="Findings queue is empty"
-          description="No findings have been ingested for this tenant yet."
+          title="Waiting for passive detections"
+          description="Forward CEF/Syslog to port 5514 or JSON Webhooks. Zero periodic polling is active by default."
+          actionLabel={onNavigate ? 'Open Passive Datafeed' : undefined}
+          onAction={onNavigate ? () => onNavigate('sources') : undefined}
         />
       ) : (
         <div tabIndex={0} role="region" aria-labelledby="triage-queue-caption" className="table-wrapper">
@@ -232,27 +262,52 @@ export default function Triage({
                 <th scope="col">Entity</th>
                 <th scope="col">Kill Chain</th>
                 <th scope="col">Time (WIB)</th>
+                <th scope="col">Evidence Crawl</th>
               </tr>
             </thead>
             <tbody>
-              {queue.map((f) => (
-                <tr key={f.id}>
-                  <th scope="row">{f.title}</th>
-                  <td data-label="Severity">
-                    <span className={`vg-pill ${sevPill(f.severity)}`}>{f.severity}</span>
-                  </td>
-                  <td data-label="Risk" className="font-mono">{f.risk_score}</td>
-                  <td data-label="Entity" className="font-mono" style={{ fontSize: '0.75rem' }}>
-                    {f.entity_host || f.entity_ip || 'Not recorded'}
-                  </td>
-                  <td data-label="Kill Chain">
-                    <span className="vg-pill vio">{f.kill_chain_stage}</span>
-                  </td>
-                  <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
-                    {f.created_at_wib}
-                  </td>
-                </tr>
-              ))}
+              {queue.map((f) => {
+                const crawl = crawls[f.id]
+                return (
+                  <tr key={f.id}>
+                    <th scope="row">{f.title}</th>
+                    <td data-label="Severity">
+                      <span className={`vg-pill ${sevPill(f.severity)}`}>{f.severity}</span>
+                    </td>
+                    <td data-label="Risk" className="font-mono">{f.risk_score}</td>
+                    <td data-label="Entity" className="font-mono" style={{ fontSize: '0.75rem' }}>
+                      {f.entity_host || f.entity_ip || 'Not recorded'}
+                    </td>
+                    <td data-label="Kill Chain">
+                      <span className="vg-pill vio">{f.kill_chain_stage}</span>
+                    </td>
+                    <td data-label="Time (WIB)" className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--tx2)' }}>
+                      {f.created_at_wib}
+                    </td>
+                    <td data-label="Evidence Crawl">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <button
+                          type="button"
+                          className="vg-btn"
+                          style={{ minHeight: '26px', fontSize: '0.75rem' }}
+                          disabled={crawlingId === f.id}
+                          onClick={() => crawlFinding(f.id)}
+                        >
+                          {crawlingId === f.id ? 'Crawling…' : 'Crawl Evidence'}
+                        </button>
+                        {crawl && (
+                          <details style={{ fontSize: '0.6875rem', color: 'var(--tx2)' }}>
+                            <summary style={{ cursor: 'pointer', color: 'var(--ac)' }}>
+                              {crawl.evidence_count} hit(s) · {crawl.mcp_calls} MCP · {crawl.duration_ms}ms
+                            </summary>
+                            <div style={{ marginTop: '4px' }}>{crawl.ai_summary}</div>
+                          </details>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

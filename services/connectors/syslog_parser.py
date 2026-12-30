@@ -15,6 +15,7 @@ _CEF_KV_RE = re.compile(r"([a-zA-Z0-9_]+)=((?:\\=|[^\s])+)")
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _MITRE_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
 _CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+_SHA256_RE = re.compile(r"\b[a-fA-F0-9]{64}\b")
 
 
 def _pri_to_severity(pri: int) -> Severity:
@@ -25,7 +26,7 @@ def _pri_to_severity(pri: int) -> Severity:
         return Severity.HIGH
     if sev_num == 4:
         return Severity.MEDIUM
-    if sev_num <= 6:
+    if sev_num <= 5:
         return Severity.LOW
     return Severity.INFO
 
@@ -85,13 +86,26 @@ def parse_syslog_line(
             ext_str = parts[7] if len(parts) > 7 else ""
             ext = {k: v.replace(r"\=", "=") for k, v in _CEF_KV_RE.findall(ext_str)}
             mitres = sorted({m.upper() for m in _MITRE_RE.findall(body)})
-            iocs = sorted({m.upper() for m in _CVE_RE.findall(body)})
+            ioc_set = {m.upper() for m in _CVE_RE.findall(body)}
+            for h_key in ("fileHash", "fileHashSha256", "cs1", "cs2", "request", "src", "dst"):
+                h_val = (ext.get(h_key) or "").strip()
+                if h_val and (
+                    _SHA256_RE.fullmatch(h_val)
+                    or _IP_RE.fullmatch(h_val)
+                    or h_key in {"fileHash", "fileHashSha256"}
+                ):
+                    ioc_set.add(h_val)
+            for sha in _SHA256_RE.findall(ext_str):
+                ioc_set.add(sha.lower())
+            iocs = sorted(ioc_set)
+            ext_id = ext.get("externalId") or ext.get("deviceExternalId") or ext.get("cn1") or sig_id or None
+            desc = (ext.get("msg") or ext.get("cat") or ext.get("cs1") or ext_str or body)[:2000]
             return FindingCreate(
                 tenant_id=tenant_id,
                 source_id=source_id,
-                external_id=ext.get("externalId") or sig_id or None,
+                external_id=str(ext_id) if ext_id else None,
                 title=f"[{vendor}/{product}] {name or sig_id}"[:500],
-                description=(ext.get("msg") or ext_str or body)[:2000],
+                description=desc,
                 severity=_cef_sev_to_enum(sev_raw),
                 entity_host=(ext.get("dhost") or ext.get("shost") or ext.get("dvchost") or "")[:200],
                 entity_ip=(ext.get("src") or ext.get("dst") or "")[:80],

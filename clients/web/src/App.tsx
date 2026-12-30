@@ -287,7 +287,7 @@ export default function App() {
         <div className="vg-brand-meta" style={{ padding: '10px 12px', borderTop: '1px solid var(--ln0)', fontSize: '0.6875rem', color: 'var(--tx3)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
             <span>RLS Policies</span>
-            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>28/28</span>
+            <span style={{ color: 'var(--good)', fontFamily: 'var(--font-mono)' }}>29/29</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>License</span>
@@ -374,7 +374,7 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="vg-workspace">
           <div className="vg-rise" style={{ maxWidth: '1320px', margin: '0 auto' }}>
             {tab === 'mission' && <MissionControl onNavigate={go} refreshKey={refreshKey} />}
-            {tab === 'triage' && <Triage onNotify={notify} refreshKey={refreshKey} />}
+            {tab === 'triage' && <Triage onNotify={notify} onNavigate={go} refreshKey={refreshKey} />}
             {tab === 'cases' && <Investigations userRole={user.role} onNotify={notify} refreshKey={refreshKey} />}
             {tab === 'hunt' && <DeepHunt onNotify={notify} />}
             {tab === 'approvals' && <Approvals onNotify={notify} refreshKey={refreshKey} />}

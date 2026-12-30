@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { apiFetch, ApprovalItem, CaseItem, downloadFile, formatError, LedgerEntry, LedgerVerification } from '../api'
+import { apiFetch, ApprovalItem, CaseItem, downloadFile, EvidenceCrawlItem, formatError, LedgerEntry, LedgerVerification } from '../api'
 import AttackGraph from '../components/AttackGraph'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { Icon } from '../components/Icons'
@@ -32,6 +32,7 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
   const [viewMode, setViewMode] = useState<'brief' | 'graph'>('brief')
   const [verify, setVerify] = useState<LedgerVerification | null>(null)
   const [replay, setReplay] = useState<LedgerEntry[]>([])
+  const [crawls, setCrawls] = useState<EvidenceCrawlItem[]>([])
   const [loading, setLoading] = useState(true)
   const [replayError, setReplayError] = useState('')
   const [error, setError] = useState('')
@@ -90,7 +91,31 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
         setReplay([])
         setReplayError(formatError(err))
       })
+    apiFetch<EvidenceCrawlItem[]>(`/api/v1/evidence-crawls?case_id=${encodeURIComponent(caseId)}`)
+      .then(setCrawls)
+      .catch(() => setCrawls([]))
   }, [])
+
+  const handleCrawlCase = async () => {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      const res = await apiFetch<EvidenceCrawlItem>(`/api/v1/cases/${selected.id}/crawl`, {
+        method: 'POST',
+        body: JSON.stringify({ trigger_mode: 'manual' })
+      })
+      const note = `Evidence crawl completed: ${res.evidence_count} hit(s), ${res.mcp_calls} read-only MCP call(s) (${res.duration_ms} ms).`
+      setMsg(note)
+      onNotify?.(note)
+      loadCases()
+      loadReplay(selected.id)
+    } catch (err) {
+      setError(formatError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!selected) {
@@ -364,15 +389,26 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                         Attack Graph
                       </button>
                       {!isReadonly && (
-                        <button
-                          type="button"
-                          className="vg-btn"
-                          style={{ minHeight: '28px', fontSize: '0.75rem' }}
-                          disabled={busy}
-                          onClick={handleAiBrief}
-                        >
-                          {busy ? 'Working…' : 'AI Brief'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="vg-btn vg-btn-primary"
+                            style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                            disabled={busy}
+                            onClick={handleCrawlCase}
+                          >
+                            {busy ? 'Working…' : 'Crawl Evidence'}
+                          </button>
+                          <button
+                            type="button"
+                            className="vg-btn"
+                            style={{ minHeight: '28px', fontSize: '0.75rem' }}
+                            disabled={busy}
+                            onClick={handleAiBrief}
+                          >
+                            {busy ? 'Working…' : 'AI Brief'}
+                          </button>
+                        </>
                       )}
                       <button type="button" className="vg-btn" style={{ minHeight: '28px', fontSize: '0.75rem' }} onClick={() => handleExport('json')}>
                         Export JSON
@@ -424,6 +460,47 @@ export default function Investigations({ userRole = 'admin', onNotify, refreshKe
                 </section>
 
                 {viewMode === 'graph' && <AttackGraph caseId={selected.id} />}
+
+                {crawls.length > 0 && (
+                  <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <h3 className="vg-section-title">Evidence Crawl Trail</h3>
+                      <span className="vg-pill good">{crawls.length} run(s)</span>
+                    </div>
+                    {crawls.slice(0, 5).map((cr) => (
+                      <details key={cr.id} className="vg-panel" style={{ padding: '8px 12px' }} open={cr.id === crawls[0].id}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--tx0)' }}>
+                          <span className={`vg-pill ${cr.trigger_mode === 'auto' ? 'ac' : ''}`} style={{ marginRight: '6px' }}>{cr.trigger_mode}</span>
+                          {cr.evidence_count} evidence hit(s) · {cr.mcp_calls} MCP call(s) · {cr.duration_ms}ms · <span className="font-mono" style={{ color: 'var(--tx3)', fontWeight: 400 }}>{cr.created_at_wib}</span>
+                        </summary>
+                        <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.75rem' }}>
+                          {cr.ai_summary && <p style={{ margin: 0, color: 'var(--tx1)' }}>{cr.ai_summary}</p>}
+                          {cr.stages.map((st) => (
+                            <div key={st.stage} style={{ borderTop: '1px solid var(--ln0)', paddingTop: '6px' }}>
+                              <div style={{ fontWeight: 600, color: 'var(--tx2)', marginBottom: '4px' }}>Stage {st.stage}: {st.name}</div>
+                              {st.items.length === 0 ? (
+                                <div style={{ color: 'var(--tx3)' }}>No lookups executed in this stage.</div>
+                              ) : (
+                                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                  {st.items.map((it, i) => (
+                                    <li key={i} style={{ fontFamily: 'var(--font-mono)', fontSize: '0.6875rem', color: it.ok ? 'var(--tx1)' : 'var(--fair)' }}>
+                                      [{it.ok ? 'OK' : 'SKIP'}] {it.source}{it.tool ? `/${it.tool}` : ''} ({it.latency_ms}ms): {it.summary}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          ))}
+                          {cr.blind_spots.length > 0 && (
+                            <div style={{ color: 'var(--fair)', fontSize: '0.6875rem' }}>
+                              Blind spots: {cr.blind_spots.join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    ))}
+                  </section>
+                )}
 
                 <section className="vg-card" style={{ padding: '16px 18px' }}>
                   <h3 className="vg-section-title" style={{ marginBottom: '10px' }}>

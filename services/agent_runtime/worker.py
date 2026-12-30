@@ -80,6 +80,52 @@ class AgentRuntimeWorker:
             logger.info("Finding %s skipped for auto-triage (tier=%s)", payload.get("finding_id"), tier.value)
             return {"status": "skipped_observe", "finding_id": payload.get("finding_id")}
 
+        finding_id = str(payload.get("finding_id") or "")
+        severity = str(payload.get("severity") or "medium").lower().strip()
+        auto_sevs = {
+            s.strip().lower()
+            for s in os.getenv("ACTIVE_CRAWL_AUTO_SEVERITIES", "critical,high").split(",")
+            if s.strip()
+        }
+        if self.internal_token and finding_id:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    st_resp = await client.get(
+                        f"{self.api_url}/api/v1/datafeed/status",
+                        headers=self._api_headers(tenant_id),
+                    )
+                    if st_resp.status_code == 200:
+                        cfg_sevs = (st_resp.json() or {}).get("active_crawl_auto_severities")
+                        if isinstance(cfg_sevs, list) and cfg_sevs:
+                            auto_sevs = {str(x).lower().strip() for x in cfg_sevs if str(x).strip()}
+            except Exception as exc:
+                logger.warning("Datafeed auto-crawl gate lookup failed: %s", exc)
+
+            if severity not in auto_sevs:
+                logger.info(
+                    "Skipping auto-crawl for %s (severity=%s not in %s); awaiting analyst on-demand crawl.",
+                    finding_id,
+                    severity,
+                    sorted(auto_sevs),
+                )
+                return {"status": "awaiting_manual_crawl", "finding_id": finding_id, "severity": severity}
+
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                c_resp = await client.post(
+                    f"{self.api_url}/api/v1/findings/{finding_id}/crawl",
+                    json={"trigger_mode": "auto"},
+                    headers=self._api_headers(tenant_id),
+                )
+                c_resp.raise_for_status()
+                crawl = c_resp.json()
+            return {
+                "status": "crawled",
+                "finding_id": finding_id,
+                "crawl_id": crawl.get("id"),
+                "evidence_count": crawl.get("evidence_count"),
+                "mcp_calls": crawl.get("mcp_calls"),
+            }
+
         triage_agent = self.agents.get("triage")
         system_prompt = triage_agent.system if triage_agent else "You are an L1 SOC Triage Agent."
         wrapped_event = wrap_untrusted_tool_result("control-plane", "finding_event", json.dumps(payload))

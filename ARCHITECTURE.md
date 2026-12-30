@@ -30,7 +30,7 @@ flowchart TB
     end
 
     subgraph Data["Persistence & Event Bus"]
-        PG["PostgreSQL + pgvector<br/>28/28 FORCE RLS Tables"]
+        PG["PostgreSQL + pgvector<br/>29/29 FORCE RLS Tables"]
         NATS["NATS JetStream<br/>(SSE Fan-out)"]
         PQC["Docker Volume: pqc_keys<br/>(ML-KEM-768 + ML-DSA-65)"]
     end

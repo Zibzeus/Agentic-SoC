@@ -106,7 +106,7 @@ export default function MissionControl({
               SLA {sla.on_track_cases} ok · {sla.at_risk_cases} risk · {sla.breached_cases} breach
             </span>
           )}
-          <span className="vg-pill" style={{ fontFamily: 'var(--font-mono)' }}>Syslog LAN :5514</span>
+          <span className="vg-pill" style={{ fontFamily: 'var(--font-mono)' }}>Passive :5514 + Webhook · Active Crawl</span>
           {ledger && (
             <span className={`vg-pill ${ledger.valid ? 'good' : 'poor'}`} style={{ fontFamily: 'var(--font-mono)' }}>
               <Icon name="lock" size={11} />
@@ -120,6 +120,20 @@ export default function MissionControl({
       </div>
 
       {error && <StatusBanner tone="error" message={error} onRetry={load} />}
+
+      {!loading && findings.length === 0 && (
+        <section className="vg-card" style={{ padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div>
+            <h2 className="vg-section-title" style={{ fontSize: '0.875rem' }}>Waiting for passive detections</h2>
+            <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--tx2)' }}>
+              Zero periodic polling is active. Forward CEF/Syslog to port 5514 or JSON Webhooks — High &amp; Critical alerts automatically trigger the 3-stage Active Evidence Crawler.
+            </p>
+          </div>
+          <button type="button" className="vg-btn vg-btn-primary" onClick={() => onNavigate?.('sources')}>
+            Open Passive Datafeed
+          </button>
+        </section>
+      )}
 
       {loading && !readiness ? (
         <LoadingSkeleton label="Loading Mission Control telemetry…" cards={3} rows={3} />
