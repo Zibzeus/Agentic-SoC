@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -253,3 +253,83 @@ async def api_get_onboarding_checklist(
         "pct": round((ready_count / len(items)) * 100),
         "items": items,
     }
+
+
+class EvidenceCrawlRequest(BaseModel):
+    trigger_mode: str = "manual"
+    run_ai_synthesis: bool | None = None
+
+
+@router.post("/findings/{finding_id}/crawl", status_code=status.HTTP_201_CREATED)
+async def api_crawl_finding_evidence(
+    finding_id: str,
+    request: Request,
+    payload: EvidenceCrawlRequest | None = None,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    from services.api.core.evidence_crawler import run_active_evidence_crawl
+
+    try:
+        res = await run_active_evidence_crawl(
+            session,
+            tenant_id=actor.tenant_id,
+            finding_id=finding_id,
+            actor=actor.username,
+            trigger_mode=(payload.trigger_mode if payload else "manual"),
+            run_ai_synthesis=(payload.run_ai_synthesis if payload else None),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", res.get("case_id") or finding_id)
+    return res
+
+
+@router.post("/cases/{case_id}/crawl", status_code=status.HTTP_201_CREATED)
+async def api_crawl_case_evidence(
+    case_id: str,
+    request: Request,
+    payload: EvidenceCrawlRequest | None = None,
+    actor: AuthContext = Depends(require_roles(*WRITER_ROLES)),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    from services.api.core.evidence_crawler import run_active_evidence_crawl
+
+    try:
+        res = await run_active_evidence_crawl(
+            session,
+            tenant_id=actor.tenant_id,
+            case_id=case_id,
+            actor=actor.username,
+            trigger_mode=(payload.trigger_mode if payload else "manual"),
+            run_ai_synthesis=(payload.run_ai_synthesis if payload else None),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await request.app.state.nats.publish_ui_event(actor.tenant_id, "case.updated", case_id)
+    return res
+
+
+@router.get("/evidence-crawls")
+async def api_list_evidence_crawls(
+    finding_id: str | None = None,
+    case_id: str | None = None,
+    limit: int = 30,
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    from services.api.core.evidence_crawler import list_evidence_crawls
+
+    return await list_evidence_crawls(
+        session, tenant_id=actor.tenant_id, finding_id=finding_id, case_id=case_id, limit=limit
+    )
+
+
+@router.get("/datafeed/status")
+async def api_get_datafeed_status(
+    actor: AuthContext = Depends(get_current_actor),
+    session: AsyncSession = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    from services.api.core.evidence_crawler import get_datafeed_status
+
+    return await get_datafeed_status(session, tenant_id=actor.tenant_id)

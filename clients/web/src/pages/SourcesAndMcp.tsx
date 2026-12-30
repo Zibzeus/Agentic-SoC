@@ -26,6 +26,7 @@ import CustomMcpBuilder from '../components/CustomMcpBuilder'
 import { Icon } from '../components/Icons'
 import IntegrationWizard from '../components/IntegrationWizard'
 import McpSurfaceTab from '../components/McpSurfaceTab'
+import PassiveDatafeedTab from '../components/PassiveDatafeedTab'
 import WebhookIngestTester from '../components/WebhookIngestTester'
 import { EmptyState, LoadingSkeleton, StatusBanner } from '../components/UiStates'
 import {
@@ -35,7 +36,7 @@ import {
   IntegrationMetadata
 } from '../config/integrationCatalog'
 
-type IntTab = 'connected' | 'add' | 'webhook' | 'custom' | 'surface'
+type IntTab = 'connected' | 'datafeed' | 'add' | 'webhook' | 'custom' | 'surface'
 
 export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [tab, setTab] = useState<IntTab>('connected')
@@ -230,6 +231,7 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
 
   const tabs: Array<[IntTab, string, number | null]> = [
     ['connected', 'Connected', stats.connected],
+    ['datafeed', 'Passive Datafeed', null],
     ['add', 'Add integration', INTEGRATION_CATALOG.length],
     ['webhook', 'Webhook Ingest', null],
     ['custom', 'Custom MCP', null],
@@ -311,6 +313,8 @@ export default function SourcesAndMcp({ onNotify }: { onNotify?: (msg: string) =
           )
         })}
       </div>
+
+      {tab === 'datafeed' && <PassiveDatafeedTab onNotify={notify} />}
 
       {tab === 'connected' && (
         loading && items.length === 0 ? (

@@ -840,3 +840,52 @@ export interface OnboardingChecklist {
   pct: number
   items: Array<{ key: string; title: string; ok: boolean; detail: string; tab: string }>
 }
+
+export interface EvidenceCrawlEntry {
+  source: string
+  adapter?: string
+  tool?: string
+  kind?: string
+  ok: boolean
+  hit_count: number
+  latency_ms: number
+  summary: string
+}
+
+export interface EvidenceCrawlStage {
+  stage: number
+  name: string
+  items: EvidenceCrawlEntry[]
+}
+
+export interface EvidenceCrawlItem {
+  id: string
+  finding_id: string | null
+  case_id: string | null
+  trigger_mode: string
+  status: string
+  evidence_count: number
+  mcp_calls: number
+  duration_ms: number
+  stages: EvidenceCrawlStage[]
+  blind_spots: string[]
+  ai_summary: string
+  triggered_by: string
+  created_at_wib: string
+}
+
+export interface DatafeedStatus {
+  syslog_enabled: boolean
+  syslog_port: number
+  syslog_allowed_cidrs: string[]
+  passive_min_ingest_severity: string
+  passive_dedup_window_minutes: number
+  active_crawl_auto_severities: string[]
+  active_crawl_max_mcp_calls: number
+  active_crawl_ai_synthesis: boolean
+  siem_poll_enabled: boolean
+  active_pull_connectors: number
+  active_mcp_servers: number
+  total_crawls: number
+  total_findings: number
+}

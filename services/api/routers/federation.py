@@ -247,6 +247,11 @@ async def _ingest_normalized_webhook(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    from services.api.core.evidence_crawler import evaluate_passive_gate
+
+    allowed, gate_reason = await evaluate_passive_gate(session, tenant_id=tenant_id, finding=finding_in)
+    if not allowed:
+        return {"suppressed": True, "reason": gate_reason, "detected_format": detected_format}
     created = await ingest_finding(session, payload=finding_in, actor=actor_name)
     await record_source_attempt(session, source=source, succeeded=True, received_data=True)
     await request.app.state.nats.publish(
@@ -257,6 +262,7 @@ async def _ingest_normalized_webhook(
             "source_id": source.id,
             "autonomy_tier": source.autonomy_tier,
             "detected_format": detected_format,
+            "severity": created.severity.value,
         },
     )
     await request.app.state.nats.publish_ui_event(tenant_id, "finding.ingested", created.id)
@@ -442,9 +448,20 @@ async def api_ingest_syslog(
     if not parsed_items:
         raise HTTPException(status_code=400, detail="No valid syslog/CEF/LEEF/NDJSON lines found.")
 
+    from services.api.core.evidence_crawler import evaluate_passive_gate
+
     ingested_ids: list[str] = []
     crit_titles: list[str] = []
+    dropped_noise = 0
+    dedup_suppressed = 0
     for item in parsed_items:
+        allowed, gate_reason = await evaluate_passive_gate(session, tenant_id=actor.tenant_id, finding=item)
+        if not allowed:
+            if gate_reason == "dropped_below_min_severity":
+                dropped_noise += 1
+            else:
+                dedup_suppressed += 1
+            continue
         finding = await ingest_finding(
             session,
             payload=item,
@@ -463,6 +480,14 @@ async def api_ingest_syslog(
                 "severity": finding.severity.value,
             },
         )
+    if not ingested_ids:
+        return {
+            "source_id": source_id,
+            "ingested": 0,
+            "dropped_noise": dropped_noise,
+            "dedup_suppressed": dedup_suppressed,
+            "finding_ids": [],
+        }
     await request.app.state.nats.publish_ui_event(actor.tenant_id, "finding.ingested", ingested_ids[-1])
     await record_source_attempt(session, source=source, succeeded=True, received_data=True)
 

@@ -453,6 +453,174 @@ async def pull_connector_findings(
     return await conn.pull_findings(source_id=source_id, tenant_id=tenant_id)
 
 
+async def fetch_entity_evidence(
+    adapter_id: str,
+    config: dict[str, Any],
+    secrets: dict[str, str],
+    *,
+    entity_host: str = "",
+    entity_ip: str = "",
+    entity_user: str = "",
+    external_id: str | None = None,
+    iocs: list[str] | None = None,
+) -> dict[str, Any]:
+    """Read-only, entity-scoped evidence lookup for Stage 1 of the Active Evidence Crawler."""
+    aid = adapter_id.lower().strip()
+    verify = _verify_tls(config)
+    base_url = _base(config, "base_url", "url")
+    if aid == "crowdstrike-api" and not base_url:
+        base_url = "https://api.crowdstrike.com"
+    if not base_url:
+        return {"adapter": aid, "ok": False, "items": [], "summary": "Missing base_url/url."}
+    validate_ti_url(base_url)
+
+    query_term = (entity_host or entity_ip or entity_user or "").strip()
+    if not query_term and not external_id:
+        return {"adapter": aid, "ok": True, "items": [], "summary": "No host, IP, user, or external_id to query."}
+
+    items: list[dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=12.0, verify=verify, follow_redirects=False) as client:
+            if aid == "crowdstrike-api":
+                tok = await _crowdstrike_token(client, base_url, config, secrets)
+                hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/json"}
+                if external_id:
+                    ar = await client.post(
+                        f"{base_url}/alerts/entities/alerts/v2",
+                        json={"composite_ids": [external_id]},
+                        headers=hdrs,
+                    )
+                    if ar.status_code < 400:
+                        for res in (ar.json() or {}).get("resources") or []:
+                            if isinstance(res, dict):
+                                items.append({"kind": "alert_detail", "id": res.get("composite_id") or external_id, "name": res.get("name"), "severity": res.get("severity")})
+                flt = f"hostname:'{entity_host}'" if entity_host else f"local_ip:'{entity_ip}'" if entity_ip else ""
+                if flt:
+                    qr = await client.get(f"{base_url}/devices/queries/devices/v1", params={"filter": flt, "limit": 5}, headers=hdrs)
+                    if qr.status_code < 400:
+                        dev_ids = list((qr.json() or {}).get("resources") or [])
+                        if dev_ids:
+                            dr = await client.post(f"{base_url}/devices/entities/devices/v2", json={"ids": dev_ids[:5]}, headers=hdrs)
+                            if dr.status_code < 400:
+                                for d in (dr.json() or {}).get("resources") or []:
+                                    if isinstance(d, dict):
+                                        items.append({"kind": "host", "device_id": d.get("device_id"), "hostname": d.get("hostname"), "os_version": d.get("os_version"), "status": d.get("status")})
+                return {"adapter": aid, "ok": True, "items": items, "summary": f"CrowdStrike returned {len(items)} context item(s) for '{query_term or external_id}'."}
+
+            if aid == "extrahop":
+                hdrs = await _extrahop_headers(client, base_url, config, secrets)
+                if external_id and str(external_id).isdigit():
+                    dr = await client.get(f"{base_url}/api/v1/detections/{external_id}", headers=hdrs)
+                    if dr.status_code < 400 and isinstance(dr.json(), dict):
+                        d = dr.json()
+                        items.append({"kind": "detection_detail", "id": d.get("id"), "title": d.get("title"), "risk_score": d.get("risk_score")})
+                if entity_ip or entity_host:
+                    field = "ipaddr" if entity_ip else "name"
+                    val = entity_ip or entity_host
+                    sr = await client.post(
+                        f"{base_url}/api/v1/devices/search",
+                        json={"limit": 5, "filter": {"field": field, "operator": "=", "operand": val}},
+                        headers=hdrs,
+                    )
+                    if sr.status_code < 400 and isinstance(sr.json(), list):
+                        for dev in sr.json()[:5]:
+                            if isinstance(dev, dict):
+                                items.append({"kind": "ndr_device", "id": dev.get("id"), "display_name": dev.get("display_name"), "ipaddr4": dev.get("ipaddr4")})
+                return {"adapter": aid, "ok": True, "items": items, "summary": f"ExtraHop returned {len(items)} NDR item(s) for '{query_term or external_id}'."}
+
+            if aid == "wazuh":
+                indexer_url = _base(config, "indexer_url")
+                if indexer_url:
+                    validate_ti_url(indexer_url)
+                    index_name = str(config.get("index_pattern") or "wazuh-alerts-*").strip("/")
+                    auth = (str(config.get("username") or ""), str(secrets.get("password") or ""))
+                    r = await client.post(
+                        f"{indexer_url}/{index_name}/_search",
+                        json={"size": 5, "query": {"query_string": {"query": f'"{query_term}"'}}},
+                        auth=auth if auth[0] else None,
+                    )
+                    if r.status_code < 400:
+                        for h in (((r.json() or {}).get("hits") or {}).get("hits") or [])[:5]:
+                            if isinstance(h, dict):
+                                items.append({"kind": "wazuh_alert", "id": h.get("_id"), "source": h.get("_source")})
+                else:
+                    tok = await _wazuh_jwt(client, base_url, config, secrets)
+                    r = await client.get(f"{base_url}/agents", params={"search": query_term, "limit": 5}, headers={"Authorization": f"Bearer {tok}"})
+                    if r.status_code < 400:
+                        for a in (((r.json() or {}).get("data") or {}).get("affected_items") or [])[:5]:
+                            if isinstance(a, dict):
+                                items.append({"kind": "wazuh_agent", "id": a.get("id"), "name": a.get("name"), "status": a.get("status")})
+                return {"adapter": aid, "ok": True, "items": items, "summary": f"Wazuh returned {len(items)} item(s) for '{query_term}'."}
+
+            if aid in {"elastic-siem", "opensearch"}:
+                default_idx = ".alerts-security.alerts-*" if aid == "elastic-siem" else "security-auditlog-*"
+                index_name = str(config.get("index_pattern") or default_idx).strip("/")
+                hdrs = {"Accept": "application/json"}
+                api_key = (secrets.get("api_key") or "").strip()
+                auth = None
+                if api_key:
+                    hdrs["Authorization"] = f"ApiKey {api_key}"
+                elif config.get("username") and secrets.get("password"):
+                    auth = (str(config["username"]), str(secrets["password"]))
+                r = await client.post(
+                    f"{base_url}/{index_name}/_search",
+                    json={"size": 5, "query": {"query_string": {"query": f'"{query_term}"'}}},
+                    headers=hdrs,
+                    auth=auth,
+                )
+                if r.status_code < 400:
+                    for h in (((r.json() or {}).get("hits") or {}).get("hits") or [])[:5]:
+                        if isinstance(h, dict):
+                            items.append({"kind": "siem_event", "id": h.get("_id")})
+                return {"adapter": aid, "ok": r.status_code < 400, "items": items, "summary": f"{aid} matched {len(items)} event(s) for '{query_term}'."}
+
+            if aid == "splunk-selfhosted":
+                tok = (secrets.get("api_token") or "").strip()
+                hdrs = {"Authorization": f"Bearer {tok}"} if tok else {}
+                auth = None if tok else (str(config.get("username") or ""), str(secrets.get("password") or ""))
+                r = await client.post(
+                    f"{base_url}/services/search/jobs/export",
+                    data={"search": f'search "{query_term}" earliest=-24h | head 5', "output_mode": "json"},
+                    headers=hdrs,
+                    auth=auth,
+                )
+                if r.status_code < 400:
+                    for line in r.text.splitlines()[:5]:
+                        if line.strip():
+                            items.append({"kind": "splunk_event", "raw": line.strip()[:220]})
+                return {"adapter": aid, "ok": r.status_code < 400, "items": items, "summary": f"Splunk matched {len(items)} event(s) for '{query_term}'."}
+
+            if aid == "graylog":
+                tok = (secrets.get("api_token") or "").strip()
+                auth = (tok, "token") if tok else (str(config.get("username") or ""), str(secrets.get("password") or ""))
+                r = await client.get(
+                    f"{base_url}/api/search/universal/relative",
+                    params={"query": query_term, "range": 86400, "limit": 5},
+                    auth=auth,
+                    headers={"Accept": "application/json"},
+                )
+                if r.status_code < 400:
+                    for entry in ((r.json() or {}).get("messages") or [])[:5]:
+                        if isinstance(entry, dict):
+                            items.append({"kind": "graylog_event", "message": entry.get("message")})
+                return {"adapter": aid, "ok": r.status_code < 400, "items": items, "summary": f"Graylog matched {len(items)} event(s) for '{query_term}'."}
+
+            hdrs = {"Accept": "application/json"}
+            tok = (secrets.get("api_token") or "").strip()
+            if tok:
+                hdrs["Authorization"] = f"Bearer {tok}"
+            r = await client.get(f"{base_url}/api/v1/alerts", params={"q": query_term}, headers=hdrs)
+            if r.status_code < 400:
+                body = r.json()
+                rows = body if isinstance(body, list) else (body.get("items") or body.get("alerts") or [])
+                for row in rows[:5]:
+                    if isinstance(row, dict):
+                        items.append({"kind": "siem_alert", "title": row.get("title") or row.get("name") or row.get("id")})
+            return {"adapter": aid, "ok": r.status_code < 400, "items": items, "summary": f"{aid} returned {len(items)} context alert(s) for '{query_term}'."}
+    except Exception as exc:
+        return {"adapter": aid, "ok": False, "items": [], "summary": f"{aid} lookup error: {str(exc)[:180]}"}
+
+
 async def execute_connector_containment(
     adapter_id: str,
     config: dict[str, Any],

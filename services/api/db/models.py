@@ -496,3 +496,22 @@ class IOCEnrichmentCacheModel(Base):
     raw_json: Mapped[dict] = mapped_column(JSON, default=dict)
     enriched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EvidenceCrawlModel(Base):
+    __tablename__ = "evidence_crawls"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), default="default-soc", index=True)
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    case_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    trigger_mode: Mapped[str] = mapped_column(String(24), default="manual")
+    status: Mapped[str] = mapped_column(String(32), default="completed")
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    mcp_calls: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    stages_json: Mapped[list] = mapped_column(JSON, default=list)
+    blind_spots_json: Mapped[list] = mapped_column(JSON, default=list)
+    ai_summary: Mapped[str] = mapped_column(Text, default="")
+    triggered_by: Mapped[str] = mapped_column(String(120), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
