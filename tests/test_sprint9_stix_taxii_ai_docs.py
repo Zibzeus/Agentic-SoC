@@ -285,7 +285,7 @@ async def test_ai_provider_discover_and_openapi_docs(tmp_path, monkeypatch) -> N
             assert (await client.get("/redoc")).status_code == 200
             spec = await client.get("/openapi.json")
             assert spec.status_code == 200
-            assert spec.json()["info"]["version"] == "1.1.0"
+            assert spec.json()["info"]["version"] == "1.2.0"
 
             setup = await client.post(
                 "/api/v1/auth/bootstrap",

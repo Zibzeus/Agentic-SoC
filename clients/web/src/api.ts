@@ -889,3 +889,41 @@ export interface DatafeedStatus {
   total_crawls: number
   total_findings: number
 }
+
+export interface IngestTokenResult {
+  source_id: string
+  tenant_id: string
+  ingest_token: string
+  hook_path: string
+  webhook_path: string
+}
+
+export interface WebhookDeliveryItem {
+  id: string
+  source_id: string
+  auth_mode: string
+  http_status: number
+  outcome: string
+  detected_format: string
+  remote_ip: string
+  finding_id: string | null
+  error_detail: string
+  payload_preview: Record<string, unknown>
+  created_at_wib: string
+}
+
+export interface EventStreamStatusItem {
+  integration_id: string
+  name: string
+  adapter_id: string
+  base_url: string
+  credentials_ready: boolean
+  enabled: boolean
+  status: string
+  last_offset: number
+  events_received: number
+  detections_ingested: number
+  last_error: string
+  last_event_at_wib: string
+  updated_at_wib: string
+}

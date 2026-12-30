@@ -23,6 +23,7 @@ from packages.shared.nats_client import (
 )
 from packages.shared.schemas import AUTONOMY_ORDER, AutonomyTier
 from packages.shared.time_utils import NOT_RECORDED
+from services.agent_runtime.event_streams import run_event_streams_loop
 from services.agent_runtime.syslog_listener import start_syslog_listeners
 
 configure_logging("agent-runtime")
@@ -253,6 +254,7 @@ class AgentRuntimeWorker:
         ]
         logger.info("Agentic-Soc Python Agent Runtime active on 3 NATS JetStream consumers.")
         udp_transport, tcp_server = await start_syslog_listeners(self.api_url, self.internal_token)
+        streams_task = asyncio.create_task(run_event_streams_loop(self.api_url, self.internal_token))
         try:
             while True:
                 heartbeat_path.write_text("ok", encoding="utf-8")
@@ -276,6 +278,11 @@ class AgentRuntimeWorker:
                                 await msg.nak(delay=10)
                 await asyncio.sleep(0.2)
         finally:
+            streams_task.cancel()
+            try:
+                await streams_task
+            except asyncio.CancelledError:
+                pass
             if udp_transport is not None:
                 udp_transport.close()
             if tcp_server is not None:
